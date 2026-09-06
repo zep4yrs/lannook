@@ -1,0 +1,39 @@
+# CNB 流水线（自 GitHub Actions ci.yml 迁移）
+# Linux 可运行部分：前端检查/构建 + Rust 检查
+main:
+  push:
+    - docker:
+        image: node:22
+      stages:
+        - name: install
+          script: npm ci
+        - name: typecheck
+          script: npx vue-tsc --noEmit
+        - name: unit-tests
+          script: npm run test:unit
+        - name: vite-build
+          script: npx vite build
+    - docker:
+        image: rust:latest
+      stages:
+        - name: rust-setup
+          script: |
+            rustup component add rustfmt clippy
+            apt-get update && apt-get install -y libwebkit2gtk-4.1-dev libappindentator3-dev librsvg2-dev patchelf || apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+        - name: cargo-fmt
+          script: cd src-tauri && cargo fmt --all -- --check
+        - name: cargo-clippy
+          script: cd src-tauri && cargo clippy -- -D warnings
+  pull_request:
+    - docker:
+        image: node:22
+      stages:
+        - name: install
+          script: npm ci
+        - name: typecheck
+          script: npx vue-tsc --noEmit
+    - docker:
+        image: rust:latest
+      stages:
+        - name: cargo-check
+          script: cd src-tauri && cargo check
