@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef } from "vue";
 import { FolderOpen, FileText, FileImage, FileVideo, FileArchive, FolderSearch, Trash2 } from "lucide-vue-next";
 import { useSettingsStore } from "@/stores/settings";
 import { useTransfersStore } from "@/stores/transfers";
@@ -9,6 +9,9 @@ import { isTauri, openReceiveFolder, revealInFolder } from "@/services/tauri";
 import { formatBytes } from "@/utils/format";
 import { useLocale } from "@/i18n";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
+import EmptyState from "@/components/ui/EmptyState.vue";
+import Skeleton from "@/components/ui/Skeleton.vue";
+import { useListEnter } from "@/utils/motion";
 
 const settingsStore = useSettingsStore();
 const transfersStore = useTransfersStore();
@@ -114,6 +117,13 @@ async function confirmDelete() {
   await transfersStore.removeTransfers([file.id]);
 }
 
+// Entry choreography: only when the visible row set changes.
+const listRef = ref<HTMLElement | null>(null);
+useListEnter(
+  () => receivedFiles.value.map((file) => file.id).join(","),
+  () => listRef.value?.querySelectorAll(".received-item:not([aria-hidden])")
+);
+
 onMounted(() => {
   void transfersStore.fetchTransfers();
 });
@@ -132,10 +142,28 @@ onMounted(() => {
       </button>
     </header>
 
-    <div class="received-card">
-      <div v-if="receivedFiles.length === 0" class="received-empty">
-        {{ t("received.empty") }}
+    <div ref="listRef" class="received-card">
+      <div v-if="transfersStore.isLoading" class="received-skeleton" aria-busy="true">
+        <div v-for="row in 3" :key="row" class="received-item" aria-hidden="true">
+          <Skeleton circle width="18px" height="18px" />
+          <div class="received-info">
+            <Skeleton width="60%" height="10px" />
+            <Skeleton width="40%" height="10px" />
+          </div>
+          <div class="received-right">
+            <Skeleton width="56px" height="10px" />
+            <Skeleton width="72px" height="10px" />
+          </div>
+        </div>
       </div>
+      <EmptyState
+        v-else-if="receivedFiles.length === 0"
+        :title="t('received.empty')"
+        :description="t('received.emptyHint')"
+        class="received-empty"
+      >
+        <template #icon><FileText :size="20" /></template>
+      </EmptyState>
         <div
           v-for="file in receivedFiles"
           :key="file.id"
@@ -245,11 +273,12 @@ onMounted(() => {
 }
 
 .received-empty {
-  padding: 32px 20px;
-  text-align: center;
-  font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
+  margin: 24px 20px;
+  max-width: 420px;
+  border-style: solid;
 }
+
+.received-skeleton { padding: 0; }
 
 .received-item {
   display: flex;

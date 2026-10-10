@@ -28,7 +28,9 @@ import TransferCenterFilterBar, { type TransferCenterFilter } from "@/components
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import { formatBytes, formatSpeed, formatRemaining } from "@/utils/format";
 import { useLocale } from "@/i18n";
-import { celebrateRow } from "@/utils/motion";
+import { celebrateRow, useListEnter } from "@/utils/motion";
+import EmptyState from "@/components/ui/EmptyState.vue";
+import Skeleton from "@/components/ui/Skeleton.vue";
 
 const transfersStore = useTransfersStore();
 const devicesStore = useDevicesStore();
@@ -359,6 +361,13 @@ function onGlobalKeydown(event: KeyboardEvent) {
   searchInputRef.value?.focus();
 }
 
+// ── List choreography: stagger rows in when the visible set changes ──
+const tableBodyRef = ref<HTMLElement | null>(null);
+useListEnter(
+  () => filteredTransfers.value.map((task) => task.id).join(","),
+  () => tableBodyRef.value?.querySelectorAll(".transfer-row:not(.transfer-row--skeleton)")
+);
+
 // ── Celebration: accent wash + micro-lift when a transfer completes ──
 watch(
   () => transfersStore.transfers.map((task) => [task.id, task.status] as const),
@@ -466,11 +475,45 @@ watch(
         <span>{{ t("transfers.actions") }}</span>
       </div>
 
-      <div class="table-body">
-        <template v-if="filteredTransfers.length === 0">
-          <div class="table-empty">{{ emptyStateText }}</div>
-        </template>
-        <template v-else>
+      <div
+        v-if="transfersStore.isLoading"
+        class="table-body table-body--skeleton"
+        aria-busy="true"
+      >
+        <div class="table-skeleton">
+          <div
+            v-for="row in 3"
+            :key="row"
+            class="transfer-row transfer-row--skeleton"
+            aria-hidden="true"
+          >
+            <Skeleton circle width="16px" height="16px" />
+            <Skeleton circle width="14px" height="14px" />
+            <Skeleton width="62%" height="10px" />
+            <Skeleton width="70%" height="10px" />
+            <Skeleton width="70%" height="10px" />
+            <Skeleton width="72%" height="10px" />
+            <Skeleton width="100%" height="6px" />
+            <Skeleton width="60%" height="10px" />
+            <Skeleton width="60%" height="10px" />
+            <Skeleton width="56%" height="18px" />
+            <Skeleton width="100%" height="10px" />
+          </div>
+        </div>
+      </div>
+
+      <EmptyState
+        v-else-if="filteredTransfers.length === 0"
+        :title="emptyStateText"
+        :description="t('transfers.emptyHint')"
+        class="table-empty"
+      >
+        <template #icon><FileText :size="20" /></template>
+      </EmptyState>
+
+      <!-- tableBodyRef only resolves once there are real rows: the list
+           entry choreography targets existing rows, never placeholders. -->
+      <div v-else ref="tableBodyRef" class="table-body">
           <template v-for="task in filteredTransfers" :key="task.id">
             <div
               class="transfer-row"
@@ -620,7 +663,6 @@ watch(
               </div>
             </div>
           </template>
-        </template>
       </div>
     </div>
 

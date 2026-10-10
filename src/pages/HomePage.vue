@@ -25,9 +25,10 @@ import { formatRelativeTime, formatBytes } from "@/utils/format";
 import { openConnectPanelKey } from "@/composables/useConnectPanel";
 import type { Device } from "@/types";
 import { useLocale } from "@/i18n";
-import { elasticPop } from "@/utils/motion";
+import { elasticPop, useListEnter } from "@/utils/motion";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import AppButton from "@/components/ui/AppButton.vue";
+import Skeleton from "@/components/ui/Skeleton.vue";
 
 const devicesStore = useDevicesStore();
 const appStore = useAppStore();
@@ -179,6 +180,13 @@ const recentTransfers = computed<RecentTransferRow[]>(() => {
 function formatSize(bytes: number): string {
   return formatBytes(bytes);
 }
+
+// Rows only animate when the visible set changes, not on clock ticks.
+const recentTableRef = ref<HTMLElement | null>(null);
+useListEnter(
+  () => recentTransfers.value.map((row) => row.id).join(","),
+  () => recentTableRef.value?.querySelectorAll(".recent-row:not(.recent-row--header)")
+);
 
 function getDeviceIcon(device: Device) {
   switch (device.deviceType) {
@@ -461,8 +469,9 @@ const sendBtnLabel = computed(() => {
           <!-- audit-1: guide first-time users instead of rendering a bare table -->
           <EmptyState
             v-if="devicesStore.devices.length === 0"
-            :title="t('home.noDevicesTitle')"
-            :description="t('home.noDevicesDesc')"
+            :loading="devicesStore.isLoading"
+            :title="devicesStore.isLoading ? t('home.nearbyDevices') : t('home.noDevicesTitle')"
+            :description="devicesStore.isLoading ? undefined : t('home.noDevicesDesc')"
             class="devices-empty"
           >
             <template #icon><Radar :size="22" /></template>
@@ -553,7 +562,20 @@ const sendBtnLabel = computed(() => {
         <div class="section-header">
           <span class="section-title">{{ t("home.recentTransfers") }}</span>
         </div>
-        <div class="recent-table">
+        <!-- This section is hydrated from the transfer store, which only
+             resolves on the desktop shell: show placeholder rows instead of
+             claiming "no transfers" before the first fetch lands. -->
+        <div v-if="transfersStore.isLoading" class="recent-table recent-table--skeleton" aria-busy="true">
+          <div v-for="row in 2" :key="row" class="recent-row recent-row--skeleton" aria-hidden="true">
+            <Skeleton width="100%" height="10px" />
+            <Skeleton width="100%" height="10px" />
+            <Skeleton width="70%" height="10px" />
+            <Skeleton width="70%" height="10px" />
+            <Skeleton width="50%" height="18px" />
+          </div>
+          <span class="recent-sr">{{ t("home.noTransfers") }}</span>
+        </div>
+        <div v-else ref="recentTableRef" class="recent-table">
           <div class="recent-row recent-row--header">
             <span>{{ t("home.fileName") }}</span>
             <span>{{ t("home.sourceTarget") }}</span>
@@ -1070,6 +1092,22 @@ const sendBtnLabel = computed(() => {
 .badge--neutral {
   background: var(--color-surface-inset);
   color: var(--color-text-secondary);
+}
+
+.recent-row--skeleton {
+  align-items: center;
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* Visually hidden: screen readers still hear which section is loading. */
+.recent-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .recent-empty {

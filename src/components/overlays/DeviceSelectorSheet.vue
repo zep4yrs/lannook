@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { X, Check, Smartphone, Laptop, Monitor, Tablet } from "lucide-vue-next";
+import { X, Check, Smartphone, Laptop, Monitor, Tablet, Radar } from "lucide-vue-next";
+import EmptyState from "@/components/ui/EmptyState.vue";
 import { useDevicesStore } from "@/stores/devices";
 import { useAppStore } from "@/stores/app";
 import { useLocale } from "@/i18n";
@@ -72,9 +73,14 @@ function handleSelect(device: Device) {
           </button>
         </div>
         <div class="device-list">
-          <p v-if="devices.length === 0" class="empty-state">
-            {{ t("device.noDevices") }}
-          </p>
+          <EmptyState
+            v-if="devices.length === 0"
+            class="sheet-empty"
+            :loading="devicesStore.isLoading"
+            :title="devicesStore.isLoading ? t('device.selectTitle') : t('device.noDevices')"
+          >
+            <template #icon><Radar :size="20" /></template>
+          </EmptyState>
           <button
             v-for="device in devices"
             :key="device.id"
@@ -180,12 +186,8 @@ function handleSelect(device: Device) {
   flex: 1;
 }
 
-.empty-state {
-  margin: 24px 0;
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-  text-align: center;
+.sheet-empty {
+  margin: 16px;
 }
 
 .device-item {
