@@ -12,6 +12,9 @@ export const useDevicesStore = defineStore("devices", () => {
   const devices = ref<Device[]>([]);
   const selectedDeviceId = ref<string | null>(null);
   const pendingApprovals = ref<Device[]>([]);
+  // True once the first snapshot (or WebSocket-driven reconciliation) lands.
+  const hasLoaded = ref(false);
+  const isLoading = computed(() => !hasLoaded.value);
   const dismissedApprovalIds = new Set<string>();
   let latestFetchRequest = 0;
   let webSocketListenersBound = false;
@@ -112,11 +115,14 @@ export const useDevicesStore = defineStore("devices", () => {
         }
       } catch (err) {
         console.error("[devices] Failed to fetch devices:", err);
+      } finally {
+        if (requestId === latestFetchRequest) hasLoaded.value = true;
       }
       return;
     }
 
     setDevices([]);
+    hasLoaded.value = true;
   }
 
   /**
@@ -304,7 +310,9 @@ export const useDevicesStore = defineStore("devices", () => {
     devices,
     selectedDeviceId,
     pendingApprovals,
+    hasLoaded,
     // Computed
+    isLoading,
     selectedDevice,
     onlineDevices,
     currentPendingApproval,

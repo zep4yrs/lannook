@@ -118,3 +118,24 @@ export function useCountUp(
 
   return display;
 }
+
+/**
+ * Stagger a list back in whenever its rendered row keys change (filters,
+ * search, first paint). Keyed by a primitive signature so progress ticks
+ * never re-trigger it — only real list changes do.
+ */
+export function useListEnter(
+  signature: () => string,
+  targets: () => TargetLike | null | undefined,
+  opts: { gap?: number; distance?: number } = {}
+): void {
+  if (typeof window === "undefined") return;
+  watch(signature, () => {
+    if (prefersReducedMotion()) return;
+    requestAnimationFrame(() => {
+      const resolved = targets();
+      if (!resolved) return;
+      staggerIn(resolved, { gap: opts.gap ?? 30, distance: opts.distance ?? 8 });
+    });
+  });
+}

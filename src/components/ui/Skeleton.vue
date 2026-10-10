@@ -28,7 +28,10 @@ withDefaults(
   position: relative;
   overflow: hidden;
   border-radius: var(--radius-md);
-  background: var(--color-surface-inset);
+  /* Inset surfaces sit within a card of the same family, so the placeholder
+     needs the stronger border tone to stay visible at a glance. */
+  background: var(--color-border-strong);
+  opacity: 0.55;
 }
 .skeleton::after {
   content: "";
@@ -38,7 +41,7 @@ withDefaults(
   background: linear-gradient(
     90deg,
     transparent,
-    rgba(255, 255, 255, 0.35),
+    rgba(255, 255, 255, 0.55),
     transparent
   );
   animation: skeleton-shimmer 1.4s ease-in-out infinite;

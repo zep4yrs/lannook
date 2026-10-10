@@ -28,6 +28,10 @@ export const useTransfersStore = defineStore("transfers", () => {
   const { t } = useLocale();
   const appStore = useAppStore();
   const transfers = ref<TransferTask[]>([]);
+  // True until the first snapshot lands, so lists can render placeholders
+  // instead of asserting "no data" before the fetch resolves.
+  const hasLoaded = ref(false);
+  const isLoading = computed(() => !hasLoaded.value);
 
   // Files queued by the user (drag & drop / picker) waiting to be sent
   const pendingFiles = ref<PendingTransferFile[]>([]);
@@ -107,11 +111,14 @@ export const useTransfersStore = defineStore("transfers", () => {
         }
       } catch (err) {
         console.error("[transfers] Failed to fetch transfers:", err);
+      } finally {
+        if (requestId === latestFetchRequest) hasLoaded.value = true;
       }
       return;
     }
 
     transfers.value = [];
+    hasLoaded.value = true;
   }
 
   /**
@@ -495,7 +502,9 @@ export const useTransfersStore = defineStore("transfers", () => {
     transfers,
     pendingFiles,
     listenersRegistered,
+    hasLoaded,
     // Computed
+    isLoading,
     activeTransfers,
     completedTransfers,
     // Actions

@@ -1,8 +1,10 @@
 # CNB 流水线（自 GitHub Actions ci.yml 迁移）
-# Linux 可运行部分：前端检查/构建 + Rust 检查
+# Stage 语义：stages 任一失败即中断；endStages 无论成败都执行，且不影响最终状态。
+# Rust 任务与前端任务彼此独立，故拆成两条 Pipeline 并行，失败互不牵连。
 main:
   push:
-    - docker:
+    - name: frontend
+      docker:
         image: node:22
       stages:
         - name: install
@@ -13,27 +15,26 @@ main:
           script: npm run test:unit
         - name: vite-build
           script: npx vite build
-    - docker:
-        image: rust:latest
+    - name: rust
+      docker:
+        build: .cnb-rust.Dockerfile
       stages:
-        - name: rust-setup
-          script: |
-            rustup component add rustfmt clippy
-            apt-get update && apt-get install -y libwebkit2gtk-4.1-dev libappindentator3-dev librsvg2-dev patchelf || apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf
         - name: cargo-fmt
           script: cd src-tauri && cargo fmt --all -- --check
         - name: cargo-clippy
           script: cd src-tauri && cargo clippy -- -D warnings
   pull_request:
-    - docker:
+    - name: frontend
+      docker:
         image: node:22
       stages:
         - name: install
           script: npm ci
         - name: typecheck
           script: npx vue-tsc --noEmit
-    - docker:
-        image: rust:latest
+    - name: rust
+      docker:
+        build: .cnb-rust.Dockerfile
       stages:
         - name: cargo-check
           script: cd src-tauri && cargo check
