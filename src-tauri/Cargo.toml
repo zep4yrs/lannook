@@ -16,9 +16,12 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-shell = "2"
-tauri-plugin-single-instance = "2"
+# Upstream 2.5.5 pins zbus 5 on Linux. Keep its platform code with the
+# audited zbus 6 dependency until upstream ships the same change.
+tauri-plugin-single-instance = { path = "vendor/tauri-plugin-single-instance" }
 tauri-plugin-autostart = "2"
-tauri-plugin-notification = "2"
+# 2.6+ still requires zbus 5 directly. 2.5.1 works with notify-rust 4.19.
+tauri-plugin-notification = "=2.5.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
@@ -26,7 +29,7 @@ axum = { version = "0.8", features = ["ws", "multipart"] }
 tower-http = { version = "0.6", features = ["fs", "set-header"] }
 mdns-sd = "0.11"
 sha2 = "0.10"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 qrcode = "0.14"
 base64 = "0.22"
 local-ip-address = "0.6"
@@ -45,9 +48,10 @@ tempfile = "3"
 cap-std = "4"
 tokio-util = { version = "0.7", features = ["io"] }
 tauri-plugin-dialog = "2"
-tauri-plugin-updater = "2.10.1"
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"] }
 
 [dev-dependencies]
+minisign-verify = "0.2.5"
 reqwest = { version = "0.12", features = ["json"] }
 criterion = "0.5"
 

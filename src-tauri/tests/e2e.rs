@@ -9,17 +9,12 @@ use lannook_lib::server::{
 };
 use lannook_lib::storage::Database;
 
-fn unique_dir(label: &str) -> PathBuf {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock after epoch")
-        .as_nanos();
-    std::env::temp_dir().join(format!("lannook-e2e-{label}-{unique}"))
-}
-
-async fn start_test_server() -> (SharedState, String, PathBuf) {
-    let db_path = unique_dir("db").join("test.db");
-    let receive = unique_dir("receive");
+async fn start_test_server() -> (tempfile::TempDir, SharedState, String, PathBuf) {
+    // Concurrent tests can share a clock tick (notably on Intel macOS).
+    // Atomically allocate a private SQLite database and reception area.
+    let sandbox = tempfile::tempdir().expect("isolated test directory");
+    let db_path = sandbox.path().join("test.db");
+    let receive = sandbox.path().join("receive");
     std::fs::create_dir_all(&receive).expect("create receive dir");
 
     let db = Arc::new(Database::open(&db_path).expect("open db"));
@@ -36,15 +31,8 @@ async fn start_test_server() -> (SharedState, String, PathBuf) {
     })
     .expect("save settings");
 
-    // Find a free port to hand to the server.
-    let probe = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .unwrap();
-    let port = probe.local_addr().unwrap().port();
-    drop(probe);
-
     let state: SharedState = Arc::new(Mutex::new(AppState::new(db)));
-    state.lock().await.port = port;
+    state.lock().await.port = 0;
     state.lock().await.receive_folder = receive.to_string_lossy().to_string();
 
     let serve_state = state.clone();
@@ -64,8 +52,10 @@ async fn start_test_server() -> (SharedState, String, PathBuf) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
+    let port = state.lock().await.port;
+    assert_ne!(port, 0);
     let base = format!("http://127.0.0.1:{port}");
-    (state, base, receive)
+    (sandbox, state, base, receive)
 }
 
 async fn approve_phone(state: &SharedState, client: &reqwest::Client, base: &str) -> String {
@@ -108,7 +98,7 @@ async fn approve_phone(state: &SharedState, client: &reqwest::Client, base: &str
 
 #[tokio::test]
 async fn mobile_upload_reaches_receive_folder_with_sha256() {
-    let (state, base, receive) = start_test_server().await;
+    let (_sandbox, state, base, receive) = start_test_server().await;
     let client = reqwest::Client::new();
 
     let session_token = approve_phone(&state, &client, &base).await;
@@ -220,7 +210,7 @@ async fn mobile_upload_reaches_receive_folder_with_sha256() {
 
 #[tokio::test]
 async fn device_pairing_pin_grants_the_pairing_capability() {
-    let (state, base, _receive) = start_test_server().await;
+    let (_sandbox, state, base, _receive) = start_test_server().await;
     let client = reqwest::Client::new();
 
     // Issue a PIN (as the desktop would) and pair with it.
@@ -260,7 +250,7 @@ async fn device_pairing_pin_grants_the_pairing_capability() {
 
 #[tokio::test]
 async fn wrong_pin_triggers_brute_force_lockout() {
-    let (state, base, _receive) = start_test_server().await;
+    let (_sandbox, state, base, _receive) = start_test_server().await;
     let client = reqwest::Client::new();
 
     let code = generate_pairing_code();
@@ -296,7 +286,7 @@ async fn wrong_pin_triggers_brute_force_lockout() {
 
 #[tokio::test]
 async fn retry_preserves_each_chunk_and_never_publishes_an_incomplete_batch() {
-    let (state, base, receive) = start_test_server().await;
+    let (_sandbox, state, base, receive) = start_test_server().await;
     let client = reqwest::Client::new();
     let token = approve_phone(&state, &client, &base).await;
     std::fs::write(receive.join("notes.txt"), b"original").unwrap();

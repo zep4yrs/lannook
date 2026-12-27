@@ -61,7 +61,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="toast-host" aria-live="polite" aria-relevant="additions text">
+  <div class="toast-host" :class="{ arrival: visible.some(item => item.key === 'incoming') }" aria-live="polite" aria-relevant="additions text">
     <TransitionGroup name="toast">
       <div v-for="item in visible" :key="item.id" class="toast-item" role="status" aria-atomic="true"
         :data-kind="item.kind"
@@ -112,6 +112,8 @@ button:hover {background:var(--color-hover);}
 }
 @media(max-width:680px) {
   .toast-host {--rise:-6px;inset:calc(61px + env(safe-area-inset-top)) 12px auto;max-width:none;align-items:center;}
+  /* A pending request already has a permanent action below the header. */
+  .toast-host.arrival {--rise:6px;inset:auto 12px calc(76px + env(safe-area-inset-bottom));}
   .toast-item {gap:6px;padding:5px 5px 5px 12px;width:100%;max-width:420px;}
   button {min-height:40px;}
   .toast-action {padding-inline:6px;}

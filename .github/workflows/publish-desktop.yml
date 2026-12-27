@@ -90,7 +90,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential curl wget file xdg-utils libssl-dev \
             libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev libxdo-dev \
-            libfuse2 fakeroot patchelf squashfs-tools xvfb
+            libfuse2 fakeroot patchelf squashfs-tools xvfb xauth dbus-x11
       - uses: dtolnay/rust-toolchain@stable
         if: env.SELECTED == 'true'
         with:
@@ -118,9 +118,10 @@ jobs:
           binary="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")" = "${VERSION_TAG#v}"
           /usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "$info"
-          lipo -verify_arch "$CPU" "$dest/Contents/MacOS/$binary"
+          lipo "$dest/Contents/MacOS/$binary" -verify_arch "$CPU"
           codesign --force --deep --sign - --timestamp=none "$dest"
           codesign --verify --strict --deep --verbose=2 "$dest"
+          bash scripts/smoke-desktop.sh "$dest/Contents/MacOS/$binary"
           ln -s /Applications "$stage/Applications"
           image="artifacts/LanNook_${VERSION_TAG#v}_macOS_${CPU}_experimental.dmg"
           hdiutil create -fs HFS+ -volname "LanNook (Experimental)" -format UDZO -srcfolder "$stage" "$image"
@@ -142,6 +143,8 @@ jobs:
           "${app[0]}" --appimage-extract >/dev/null
           test -x squashfs-root/AppRun
           file squashfs-root/usr/bin/lannook | grep x86-64
+          xvfb-run -a dbus-run-session -- bash scripts/smoke-desktop.sh "$PWD/extracted/usr/bin/lannook"
+          xvfb-run -a dbus-run-session -- bash scripts/smoke-desktop.sh "$PWD/squashfs-root/AppRun"
           cp "${deb[0]}" "artifacts/LanNook_${VERSION_TAG#v}_Linux_amd64_experimental.deb"
           cp "${app[0]}" "artifacts/LanNook_${VERSION_TAG#v}_Linux_x86_64_experimental.AppImage"
       - name: Hash the tested artifacts

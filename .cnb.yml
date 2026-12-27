@@ -5,7 +5,7 @@ main:
   push:
     - name: frontend
       docker:
-        image: node:22
+        image: node:24
       stages:
         - name: install
           script: npm ci
@@ -26,7 +26,7 @@ main:
   pull_request:
     - name: frontend
       docker:
-        image: node:22
+        image: node:24
       stages:
         - name: install
           script: npm ci

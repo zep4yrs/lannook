@@ -733,9 +733,12 @@ async fn serve_on(
     // Only expose a shutdown handle after the port is actually bound.
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
 
-    // Update state to running
+    // Publish the actual address before declaring readiness. Binding to port
+    // zero lets concurrent loopback servers reserve a port without a race.
+    let bound_addr = listener.local_addr().map_err(|e| e.to_string())?;
     {
         let mut s = state.lock().await;
+        s.port = bound_addr.port();
         s.status = ServiceStatus::Running;
         s.shutdown_tx = Some(shutdown_tx);
         s.started_at = Some(
@@ -753,7 +756,7 @@ async fn serve_on(
             .unwrap_or_else(|| "Local Network".to_string());
     }
 
-    tracing::info!("LanNook server started on {}", addr);
+    tracing::info!("LanNook server started on {}", bound_addr);
 
     // Run the server
     let server_result = axum::serve(
