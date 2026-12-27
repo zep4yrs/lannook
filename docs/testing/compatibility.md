@@ -3,7 +3,9 @@
 > 本文是给维护者与测试者用的测试记录表。每次发布前，尽量按此表验证一轮；已确认的组合打 ✅，未测试留空，发现问题的组合记录为 ❌ 并链接 Issue。
 > This is a working checklist for maintainers and testers. Before each release, verify as many rows as possible: ✅ = verified, ❌ = broken (link an issue), blank = not tested yet.
 
-## 桌面端（协议：Windows / macOS / Linux x64）
+本版构建与验证结果单独记在 [26.12.28 验证记录](v26.12.28.md)。以下表格用于真实设备复测，自动构建结果不直接计作真机通过。
+
+## 桌面端（Windows、Apple 芯片和 Intel Mac、Linux x64）
 
 | 平台 | 说明 | 状态 |
 | --- | --- | --- |
@@ -57,8 +59,8 @@ CI 自动覆盖：Windows / macOS 安装包构建 + Ubuntu 上的 TypeScript、R
 
 发现兼容性问题时：
 
-1. 在 [Issues](https://github.com/by-fengqiao/lannook/issues) 搜索是否已有报告；
-2. 按 [Bug 模板](https://github.com/by-fengqiao/lannook/issues/new/choose) 提交，注明系统/浏览器版本、网络环境与连接诊断输出；
+1. 在 [Issues](https://github.com/zep4yrs/lannook/issues) 搜索是否已有报告；
+2. 按 [Bug 模板](https://github.com/zep4yrs/lannook/issues/new/choose) 提交，注明系统/浏览器版本、网络环境与连接诊断输出；
 3. 在下方表格补充问题描述。
 
 | 日期 | 版本 | 环境 | 问题 | Issue 链接 |

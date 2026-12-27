@@ -1,12 +1,14 @@
 # LanNook：在局域网里，把手机和电脑真正连起来
 
+> 本文记录早期局域网版的使用体验。26.12.28 增加桌面配对、异地连接与文件接力，当前安装包、网络范围和使用说明请看[新版指南](../../README.md)。
+
 手机和电脑之间传文件，通常有几种办法：插数据线、打开网盘，或者安装某个第三方工具。它们都能完成任务，但也各有麻烦。数据线需要随身带着，网盘要经过上传和下载，第三方服务则会让人多想一步——文件到底经过了哪些服务器？
 
 LanNook 就是从这个问题开始做的。
 
 它是一款开源的局域网文件传输工具，主要用于手机和电脑之间的直接传输。电脑端启动服务后，手机通过浏览器连接，双方在同一个可信网络中完成文件交换，不需要注册云端账号，也不需要把文件上传到公共存储服务。
 
-项目地址：[https://github.com/by-fengqiao/lannook](https://github.com/by-fengqiao/lannook)
+项目地址：[https://github.com/zep4yrs/lannook](https://github.com/zep4yrs/lannook)
 
 ## 我为什么想做 LanNook
 
@@ -74,7 +76,7 @@ LanNook 的桌面端使用 Tauri 2 构建，负责启动局域网服务、管理
 
 可以从 GitHub Releases 页面下载适合自己系统的安装包：
 
-[下载 LanNook](https://github.com/by-fengqiao/lannook/releases)
+[下载 LanNook](https://github.com/zep4yrs/lannook/releases)
 
 目前提供以下平台的构建版本：
 
@@ -86,7 +88,7 @@ LanNook 的桌面端使用 Tauri 2 构建，负责启动局域网服务、管理
 如果想从源码运行，可以执行：
 
 ```bash
-git clone https://github.com/by-fengqiao/lannook.git
+git clone https://github.com/zep4yrs/lannook.git
 cd lannook
 npm ci
 npm run tauri dev
@@ -114,4 +116,4 @@ LanNook 适合家庭、工作室和办公室等可信局域网环境，尤其适
 
 项目还在继续完善。如果你在使用过程中遇到问题，可以在 GitHub 提交 Issue；如果有改进想法，也欢迎提交 Pull Request。
 
-项目地址：[https://github.com/by-fengqiao/lannook](https://github.com/by-fengqiao/lannook)
+项目地址：[https://github.com/zep4yrs/lannook](https://github.com/zep4yrs/lannook)

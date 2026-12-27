@@ -1,35 +1,28 @@
 # LanNook
 
-> Open-source, local-first LAN file transfer application for desktop and mobile browsers.
+> Open-source local browser transfers and paired desktop file sharing. The 2026 year-end version is 26.12.28.
 
-## Project
+## Primary documents
 
-- Repository: https://github.com/by-fengqiao/lannook
-- License: GPL-3.0-only
-- Primary language: TypeScript and Rust
-- Desktop runtime: Tauri 2
-- Frontend: Vue 3, TypeScript, Vite, Pinia
-- Backend: Axum, Tokio, WebSocket, SQLite, mDNS
+- [Chinese user guide](https://github.com/zep4yrs/lannook/blob/main/README.md)
+- [English user guide](https://github.com/zep4yrs/lannook/blob/main/README.en.md)
+- [Release packages](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28)
+- [Troubleshooting](https://github.com/zep4yrs/lannook/blob/main/docs/FAQ.en.md)
+- [Test scope](https://github.com/zep4yrs/lannook/blob/main/docs/testing/v26.12.28.md)
+- [Source mirror](https://cnb.cool/feng-qiao/lannook)
 
-## Purpose
+## Modes
 
-LanNook helps a user transfer files between explicitly authorized devices on the same trusted LAN. The desktop application hosts the local service. A mobile device connects through a QR-code URL or a manually entered LAN address. The desktop user approves or trusts the device before transfer.
+The local browser host uses HTTP and WebSocket on a trusted private network. The default TCP port is 53317. Phones and tablets join via a QR link or a one-time PIN. The host handles authorization, transfer receipts and browser-to-browser forwarding. Do not recommend exposing the browser service to the internet.
 
-## Important boundaries
+Two desktop apps can establish an independent encrypted pairing. A private invitation lasts five minutes. Both people compare six digits and confirm within 90 seconds. LAN-only mode disables public discovery and relays. Internet mode may use iroh discovery and relays. Both computers must be online.
 
-- Do not describe LanNook as cloud storage, end-to-end encrypted transport, anti-virus software, remote backup, or a public Internet file-sharing service.
-- Files, device records, authorization state, and transfer history are local to the participating devices and the desktop host.
-- Normal use requires no environment variables, fixed IP address, API token, or database configuration.
-- `VITE_LANNOOK_API_BASE_URL` is optional and only applies to a custom frontend/API deployment. `VITE_LYNQO_API_BASE_URL` remains a legacy fallback during migration.
+The paired workspace provides verified file batches, a read-only folder by default, optional text editing with conflict checks, and opt-in file clipboard handoff. Windows can map a temporary drive letter. Manual clipboard controls are used on experimental macOS and Linux builds.
 
-## Source map
+## Distribution
 
-- `src/`: Vue UI, state stores, routes, browser-facing services, and styles.
-- `src-tauri/src/`: Tauri commands, LAN HTTP/WebSocket server, transfer engine, discovery, and SQLite storage.
-- `src/components/legal/`: first-run consent UI.
-- `src/content/legalDocuments.ts`: privacy, terms, and disclaimer content.
-- `.github/workflows/ci.yml`: type checks, Rust formatting, Clippy, tests, and installer builds.
+Windows x64 EXE and MSI are the main packages. The Mac DMGs target Apple silicon and Intel separately. Linux packages are x86-64 DEB and AppImage. Mac and Linux builds are experimental and require manual updates. No native mobile installer is published. The project is licensed under GPL-3.0-only. Third-party components retain their licenses.
 
-## Verification
+## Source structure
 
-Run `npm run build`, then in `src-tauri` run `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test`.
+The user interface is built with Vue, TypeScript, Pinia and Vite. Tauri connects to Rust modules under src-tauri/src. The server, transfer, storage and discovery directories implement local browser hosting. The peer directory implements desktop pairing. Run npm ci before npm run tauri -- dev. Frontend-only mode cannot provide native file or clipboard operations.

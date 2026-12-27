@@ -1,106 +1,120 @@
-# LanNook FAQ
+# LanNook frequently asked questions
 
-> Applies to v26.3.0. Answers may not apply to older releases.
-> Before filing an issue, read this page and search the [existing issues](https://github.com/by-fengqiao/lannook/issues).
+**For 26.12.28** · [Downloads and installation](../README.en.md#download) · [Illustrated release notes](releases/v26.12.28.md) · [简体中文](FAQ.md)
 
-## Connection
+Identify your connection first. A QR code or a PIN in a browser is a **local browser session**. An invitation exchanged between two desktop apps under Connect PCs creates a **paired desktop session**. They have separate permissions, network requirements and activity records.
 
-### The phone and the computer are on the same Wi-Fi, why can't the phone open the address?
+## Installation and first launch
 
-Being on the same Wi-Fi does not always mean the devices may talk to each other. Check in order:
+### Which file should I download?
 
-1. Do not enter `localhost` or `127.0.0.1` on the phone — they point back to the phone. Use the full address shown in the **Connect device** panel.
-2. Guest Wi-Fi, campus and corporate networks, and routers with AP isolation can block client-to-client traffic. Try a normal home network or a computer hotspot.
-3. Disable cloud acceleration, VPN, proxy, or data-saving features in the phone browser.
-4. On Windows, use a Private network profile; if diagnostics report a missing firewall rule, LanNook can add one scoped to the current executable, TCP port, and local subnet after confirmation.
-5. If the computer is also connected to a router, hotspot, VPN, or virtual adapter, pick the address that shares a network with the phone. The default port is `53317`.
+Use the EXE on a typical x64 Windows computer. Keep the MSI if that is how the app was installed. On a Mac, check About This Mac. Choose `arm64` for M-series chips or `x86_64` for Intel. Linux packages target `x86_64` desktops. Prefer the DEB on compatible Debian or Ubuntu systems. Other compatible desktops can try the AppImage. Phones join in a browser with no account.
 
-The panel's listener self-check proves the service is listening on the selected desktop address. It cannot prove the full phone-to-computer network path is open — always verify from the phone.
+### Do I need the signature files or source archives?
 
-### Why does the connection panel sometimes show more than one address?
+An ordinary install requires one matching package. `SHA256SUMS.txt` lists checksums, and the Windows updater uses `latest.json` and `.sig` files. The automatically generated Source code archives contain the project source. If that is what you received, go back to the [release assets](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28) and select the installer.
 
-The computer may be connected to a router, a hotspot, a VPN, or a virtual adapter at the same time. Pick the address that shares a network with the phone; if unsure, try each one.
+### Windows cannot trust the publisher, or macOS cannot verify the developer. What should I do?
 
-### Can I share the QR code or connection address with other people?
+Windows packages carry the project's self-signed certificate. The Mac app is ad-hoc signed without Apple notarization. Check the source and [checksum](signing.md) before proceeding. If the source is unknown, the checksum differs or device policy blocks installation, stop. Keep security controls enabled. Consult your administrator on a managed computer.
 
-No. The QR-code URL contains pairing parameters. Do not post the QR code or the full address in untrusted chats, web pages, or public places.
+### Can I upgrade an existing installation?
 
-## Transfers
+Finish transfers, quit the app including its tray process and back up your received files and application data. Install the same format again. Windows has a manual update check in About. Older releases may need a fresh download. Update experimental macOS and Linux builds manually. Review the revised usage and privacy notice at startup. See the [LYNQO migration page](migrations/lynqo-to-lannook.md) for legacy data.
 
-### A transfer was interrupted. Is my file lost?
+## Scanning and permissions
 
-No, and it does not restart from zero. LanNook has several layers of recovery:
+### Why won’t my phone load the QR link on the same Wi-Fi?
 
-- Uploads use 512 KiB chunks; a failed chunk is retried automatically with exponential backoff.
-- If the network drops, the upload resumes from its chunk checkpoint automatically (up to 2 retries).
-- A failed upload or download can be continued directly from its completed chunks.
-- After a computer or service restart, in-flight transfers switch to a resumable state for cross-session continuation.
+1. Open Connect device and check the service and displayed address. On a phone, `localhost` and `127.0.0.1` refer to the phone itself.
+2. When Ethernet, Wi-Fi, hotspot and virtual interfaces coexist, choose the address reachable from your phone. Scan a fresh code after switching networks.
+3. Check Network diagnostics for the listener and system status. The default port is TCP `53317`. Use the actual address shown. A successful host self-test only confirms the local side.
+4. Guest Wi-Fi, campus and corporate networks can isolate clients. Test with a personal hotspot. Restrict any firewall permission to the required app on a trusted private network.
 
-### How do I verify that a received file is unchanged?
+### Are a connection link, a PIN and desktop verification digits interchangeable?
 
-After a transfer completes, LanNook computes the file's SHA-256 digest in the background (large files show live progress). The desktop Transfer Center lets you compare the full checksum and a short fingerprint for the first file.
+No. The complete local link contains a connection token. The QR code opens it. A browser PIN is a one-time alternative valid for five minutes. The six digits in a desktop pairing are for both people to compare independently. Keep all three out of public screenshots and group messages.
 
-Note: the fingerprint exists for manual comparison. LanNook does not automatically prove that sender and receiver hold identical bytes, and a checksum cannot tell you whether a file is safe.
+### My phone is waiting for approval and no dialog appeared. Where is the request?
 
-### Can two phones transfer directly to each other?
+Open the notification action or go to Devices on the host. Check the name, IP and request time before granting access. Changing browsers, using private browsing or clearing site information can require fresh approval.
 
-Not peer-to-peer. When one phone sends to another, the file is uploaded to the computer running LanNook and then downloaded by the target phone.
+### How do I revoke access?
 
-### Transfers are slow. What can I do?
+Select the device under Devices. End temporary access or revoke trust as appropriate. Temporary approval can last for the session or a selected duration. Rotating the connection code affects how devices join. Review existing authorizations separately. Avoid granting persistent trust on borrowed devices.
 
-- Check whether a download speed limit is set (Settings → Download speed limit; `0` means unlimited).
-- 5 GHz Wi-Fi is usually faster and more stable than 2.4 GHz.
-- Weak signal or being far from the router slows transfers significantly.
-- If the computer has several network connections, confirm the phone is on the same network as the computer.
+## Transfers and recovery
 
-## Security and privacy
+### If one person missed a batch, will everyone receive it again?
 
-### Do files pass through the cloud?
+Retry on the affected recipient’s row and check the confirmation. People who already received the files do not get a new invitation. If the original files moved or changed, choose them again and review the recipient list. A deliberate decline does not trigger automatic retries.
 
-No. Files travel on the LAN directly. Device records, approvals, transfer history, and received files stay on your computer (a local SQLite database). Official builds use no public cloud relay.
+### Why does the browser show 100% and still wait for confirmation?
 
-### Is the transfer encrypted?
+The host still has to verify chunks, finish writing and record the result. Wait for the final acknowledgment. If it is missing, check the result and look in Received Files on the host before starting another upload. Resending immediately can create a duplicate copy.
 
-The current mobile connection uses plaintext LAN HTTP/WebSocket — there is no TLS or end-to-end encryption. Use it only on networks you trust and where no unknown devices are connected.
+### What can I resume after disconnecting?
 
-### Why does the installer show an "unknown publisher" warning?
+Keep the original browser tab open, recover the network and resume missing chunks. If the host paused the transfer, resume it on the computer first. A closed tab may lose access to the selected source files. Check what arrived before choosing them again. An interrupted desktop pairing requires a new session and a new offer for any incomplete batch.
 
-Official packages are not yet protected by operating-system code signing. The warning is expected; download only from this repository's Release page. The `.sig` files attached to a Release authenticate application updates — they are not OS code signatures. To add a zero-cost Authenticode signature to manually distributed Windows installers, see [docs/signing.md](docs/signing.md).
+### Can two phones exchange files?
 
-### If someone gets the QR-code address, can they connect?
+Yes. Both join the same trusted desktop host. Select the second phone as the destination on the first. The host can access the file contents. Once the first upload reaches the computer, the second phone must still accept and finish downloading. Leave the host running.
 
-New devices require desktop approval by default. Even with the address, a device shows an access request on the desktop, and you decide. You can disable approval in Settings, but then any device with a valid address can connect immediately — not recommended on untrusted networks.
+### Where did my files go? Why are there several rows for one request?
 
-## Usage
+Received Files shows one entry per file. Search by name or sender, filter by type and use the reveal action. Changing the receive folder does not move past downloads. Paired desktop transfers use a separate directory for each batch. On a phone, check the browser’s downloads or the system file manager.
 
-### Does the phone need an app or an account?
+### Does removing history delete the actual files?
 
-No. Phones and tablets use a modern browser to open the QR-code address. PWA support lets iOS and Android users add the page to the home screen for an app-like experience. No account is needed.
+Removing a record leaves local files intact. A batch shares a history entry across several files. Startup attempts to purge local transfer records older than 30 days. To reclaim storage, inspect the receive folder and any previous versions kept for shared files.
 
-### What is PIN pairing?
+### How do I investigate a slow transfer?
 
-If you cannot scan the QR code, enter the 6-digit PIN shown on the desktop panel on the phone's connection page. The PIN is single-use, expires after 5 minutes, and locks out after repeated wrong entries (brute-force protection).
+Check source reads, available bandwidth, destination space and the configured download rate. Multiple recipients share network capacity. For paired computers, check whether the current path is direct or relayed. Try the same small test file to a single device on the local network. Speeds shown in screenshots are examples.
 
-### How do approval durations work?
+## Pairing, folders and clipboard
 
-- On the Devices page: when a new device requests access, choose a duration (until the service closes / 1 hour / 24 hours / 7 days). Approval is revoked automatically at expiry.
-- In Settings: configure a default approval duration.
+### Should I expose port 53317 to enable remote pairing?
 
-### How do I update LanNook?
+No. That port serves local browsers. Open Connect PCs on both computers and choose the same mode. Join within five minutes and confirm the same six digits on both screens within 90 seconds. Network policy or unavailable discovery and relay services can still prevent a connection.
 
-Check for updates on the About page; the app installs releases signed with the project's updater key. You can also download installers from the [Releases page](https://github.com/by-fengqiao/lannook/releases/latest).
+### Are third parties involved? Do both devices have to remain online?
 
-### Which platforms are supported?
+Browser sessions use HTTP and WebSocket without TLS on your trusted LAN. Desktop pairing uses a separate encrypted connection. Local network mode disables public discovery and relays. Internet mode can use iroh infrastructure and encrypted relays. Service operators may observe metadata such as addresses, times and traffic volume. Both computers need to remain online. There is no offline inbox.
 
-- Desktop: Windows 10/11 x64 (`exe`/`msi`), macOS 10.15+ (`dmg` for Apple silicon and Intel), Linux x64 (`AppImage`/`deb`).
-- Phones: any modern browser; iOS Safari and Android Chrome work best.
+### How much of my disk can a visitor see?
 
-### How do I export diagnostics?
+Sharing covers eligible files and subdirectories in the selected folder and starts read-only. Prepare a dedicated folder. Keep home directories, credentials and unrelated synchronized content outside it. Links, hidden entries and some special names are filtered. Split directories containing more than 5,000 visible items. Revocation stops future access but cannot recall copies already downloaded.
 
-Use the export-diagnostics entry under Settings/About (includes version and logs) and attach it when filing an issue.
+### How do I resolve a conflict when saving?
 
-## Feedback
+Keep your draft, reopen the latest version, reconcile changes and save again. Previous versions live in `.lannook-revisions` next to the original and are managed by its owner. The built-in editor supports UTF-8 text up to 1 MiB. Back up important originals separately.
 
-### What should a bug report include?
+### Why can I read a mapped drive but not save to it?
 
-Use the [issue templates](https://github.com/by-fengqiao/lannook/issues/new/choose): app version, desktop OS, phone model and browser, network setup, reproduction steps, and the actual behavior. For connection problems, attach the output of the connection diagnostics panel.
+Windows mapping uses WebClient for a temporary drive. Write-back requires a complete prior read of an existing file up to 16 MiB. Editors that create a temporary file and rename it cannot use that save pattern on the mapping. Download a local copy and edit it there. On macOS and Linux use the in-app folder browser and supported text editor.
+
+### Why can’t I paste after enabling clipboard handoff?
+
+Copy actual files in a file manager. Plain text, unsaved screenshot pixels and folders are excluded. See the [Windows extension and size limits](../README.en.md#clipboard). On macOS and Linux send copied files manually, accept them and use Copy files in the session. Keep the Linux app open. If the desktop cannot exchange file lists, use File transfer.
+
+### Why are paired computers still connected after I stopped the service?
+
+Stop service controls the local browser host. Choose Disconnect in Connect PCs to end the separate desktop connection. Closing to tray may leave the process running. To end all access, check the host, the paired session and the tray process.
+
+## Reporting a problem
+
+Search [existing issues](https://github.com/zep4yrs/lannook/issues) first. A useful report can follow this outline.
+
+```text
+Application version and package filename
+OS, CPU, browser or file manager on both ends
+Feature and network mode
+Shortest reproducible steps
+Expected and actual outcome
+How often it happens, and what works in comparison
+Redacted error text, approximate time and screenshots
+```
+
+Hide real names, addresses, QR codes, tokens, pairing digits, invitations, personal paths, file contents and device identifiers. Keep raw databases and unreviewed logs out of public reports.
