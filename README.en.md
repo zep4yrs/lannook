@@ -16,7 +16,16 @@
 
 LanNook is an open-source desktop app for sharing files. One computer can host a private-network session for phones, tablets and browsers. With the app on both computers, a single pairing lets you exchange files, open a folder the other person chooses to share, and copy files between machines. No account is required.
 
-**26.12.28 is the final release of 2026.** The new transfer view follows each recipient from the first request through delivery and retry. Windows is the primary release. The macOS and Linux installers are experimental. Screenshots use the shipping interface with staged example names, files and connection statistics.
+## What changed in 26.12.28
+
+**The final release of 2026 brings a new desktop and mobile interface.** [See the illustrated changelog](docs/releases/v26.12.28.md)
+
+- **Desktop.** Pick devices alongside your queue. Inspect a task without leaving the list, browse received files in a grid or list, and find permissions under each device. The icon, device illustrations, connection panel, settings and help have all been refreshed.
+- **Mobile web.** Send, Transfers and Help have their own destinations. Open an incoming request at your convenience and retry just the missing chunks after an interrupted upload.
+- **Group delivery.** Track one route per recipient. Retry a single device without sending another invitation to everyone else.
+- **Paired desktops.** Connect across networks, browse an authorized folder and hand off copied files. Windows is the primary release. Apple silicon, Intel Mac and Linux x64 packages are experimental.
+
+*Screenshots use the shipping interface with staged device names, files, pairing information and speeds.*
 
 [Downloads](#download) · [First transfer](#quickstart) · [Multiple devices](#dispatch) · [Pair computers](#pairing) · [Shared drive](#drive) · [Clipboard](#clipboard) · [Privacy and storage](#privacy) · [Limits](#limits) · [Troubleshooting](#troubleshoot) · [Develop and build](#development)
 
