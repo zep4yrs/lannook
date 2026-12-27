@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch, onUnmounted } from "vue";
-import { DownloadCloud, FileText, Clock, CheckCircle2, XCircle, RotateCcw } from "lucide-vue-next";
+import { DownloadCloud, X, Clock, CheckCircle2, XCircle, RotateCcw } from "lucide-vue-next";
 import { useLocale } from "@/i18n";
 import { formatBytes } from "@/utils/format";
 import type { ReceiveDownloadItem } from "@/stores/mobileSession";
+import FileMark from "@/components/common/FileMark.vue";
 import AppDialog from "@/components/ui/AppDialog.vue";
 
 export interface ReceiveTransferInfo {
@@ -21,9 +22,11 @@ const props = defineProps<{
   /** Live per-file download state (audit-30). Empty until accepting. */
   downloads?: ReceiveDownloadItem[];
   receiving?: boolean;
+  error?: string | null;
 }>();
 
 const emit = defineEmits<{
+  close: [];
   accept: [transferId: string];
   reject: [transferId: string];
   retryFile: [fileId: string];
@@ -127,9 +130,10 @@ function truncateName(name: string, maxLen = 32): string {
     :open="isOpen"
     size="sm"
     labelled-by="receive-title"
-    @close="handleReject"
+    @close="emit('close')"
   >
     <div class="receive-body">
+      <button class="ln-icon-btn minimize" type="button" :aria-label="t('common.close')" @click="emit('close')"><X :size="17"/></button>
       <!-- Header -->
       <div class="dialog-header">
         <div class="dialog-icon">
@@ -144,10 +148,10 @@ function truncateName(name: string, maxLen = 32): string {
       </div>
 
       <!-- Expired State -->
-      <div v-if="isExpired" class="expired-state">
+      <div v-if="isExpired && !hasDownloadState" class="expired-state">
         <Clock :size="20" />
         <span class="expired-text">{{ t("receive.expired") }}</span>
-        <button class="reject-btn" @click="handleReject">{{ t("receive.close") }}</button>
+        <button class="reject-btn" @click="emit('close')">{{ t("receive.close") }}</button>
       </div>
 
       <!-- Normal State -->
@@ -160,7 +164,7 @@ function truncateName(name: string, maxLen = 32): string {
               :key="file.id || idx"
               class="file-row"
             >
-              <FileText :size="14" class="file-row-icon" />
+              <FileMark :name="file.name"/>
               <span class="file-row-name">{{ truncateName(file.name) }}</span>
               <span class="file-row-size">{{ formatBytes(file.size) }}</span>
             </div>
@@ -169,7 +173,7 @@ function truncateName(name: string, maxLen = 32): string {
             <div v-for="item in downloadItems" :key="item.fileId" class="file-row file-row--live">
               <CheckCircle2 v-if="item.status === 'done'" :size="14" class="file-status file-status--done" />
               <XCircle v-else-if="item.status === 'failed'" :size="14" class="file-status file-status--failed" />
-              <FileText v-else :size="14" class="file-row-icon" />
+              <FileMark v-else :name="item.name"/>
               <span class="file-row-body">
                 <span class="file-row-name">{{ truncateName(item.name) }}</span>
                 <span v-if="item.status === 'downloading'" class="file-progress">
@@ -202,6 +206,7 @@ function truncateName(name: string, maxLen = 32): string {
           </span>
         </div>
 
+        <p v-if="error" class="ln-alert" role="alert">{{error}}</p>
         <!-- Actions -->
         <div class="dialog-actions">
           <button
@@ -215,9 +220,9 @@ function truncateName(name: string, maxLen = 32): string {
           <button
             class="reject-btn"
             :disabled="receiving && !hasDownloadState"
-            @click="handleReject"
+            @click="receiving ? emit('close') : handleReject()"
           >
-            {{ hasDownloadState ? t("receive.closeAfterBatch") : t("receive.reject") }}
+            {{ receiving ? t("receive.close") : hasDownloadState ? t("receive.closeAfterBatch") : t("receive.reject") }}
           </button>
         </div>
       </template>
@@ -226,7 +231,9 @@ function truncateName(name: string, maxLen = 32): string {
 </template>
 
 <style scoped>
+.minimize {position:absolute;right:12px;top:12px;}
 .receive-body {
+  position:relative;
   padding: 24px 20px;
   display: flex;
   flex-direction: column;

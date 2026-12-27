@@ -134,10 +134,7 @@ function warningText(code: string) {
 </template>
 
 <style scoped>
-.diagnostics {
-  padding-top: 14px;
-  border-top: 1px solid var(--color-border);
-}
+.diagnostics {min-width:0;}
 
 .diagnostics-header {
   display: flex;
@@ -157,7 +154,7 @@ function warningText(code: string) {
   background: transparent;
   color: var(--color-text-brand);
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 
@@ -171,8 +168,8 @@ function warningText(code: string) {
   display: flex;
   align-items: center;
   gap: 7px;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
 }
 
 .diagnostics-error {
@@ -203,12 +200,12 @@ function warningText(code: string) {
 
 .check-label {
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
 }
 
 .check-detail {
   overflow: hidden;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: 11px;
   text-align: right;
@@ -218,7 +215,7 @@ function warningText(code: string) {
 
 .selected-interface {
   margin: 9px 0 0;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-size: 11px;
 }
 
@@ -233,7 +230,7 @@ function warningText(code: string) {
   background: var(--color-brand-primary-soft);
   color: var(--color-text-brand);
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 
@@ -260,4 +257,11 @@ function warningText(code: string) {
 @keyframes diagnostics-spin {
   to { transform: rotate(360deg); }
 }
+.diagnostics-header {font-size:var(--text-md);}
+.diagnostics-header button {border-radius:var(--radius-md);padding:7px 10px;background:var(--color-brand-primary-soft);}
+.check-list {gap:0; border:1px solid var(--color-border);border-radius:var(--radius-md);}
+.check-list li {padding:12px 14px;gap:10px;line-height:1.55;}
+.check-list li+li {border-top:1px solid var(--color-border);}
+.check-list .check-detail {overflow-wrap:anywhere;min-width:0;}
+.selected-interface {margin-top:13px;}
 </style>

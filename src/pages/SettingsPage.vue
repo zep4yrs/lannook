@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
+import { useRoute } from "vue-router";
+import { ChevronRight, Check, Eye, EyeOff, Palette, CircleHelp } from "lucide-vue-next";
+import DeviceArt from "@/components/common/DeviceArt.vue";
 import { Sun, Moon, MonitorSmartphone, FolderOpen, ShieldCheck, FileText, Gauge, Info } from "lucide-vue-next";
 import { useSettingsStore } from "@/stores/settings";
 import { useAppStore } from "@/stores/app";
@@ -15,9 +18,17 @@ const settingsStore = useSettingsStore();
 const appStore = useAppStore();
 const { locale, setLocale, t } = useLocale();
 
-// audit-21: tell the user when their raw input was clamped into range.
+const route = useRoute();
+const sections = [
+  {id:"general",icon:Palette}, {id:"transfer",icon:FolderOpen},
+  {id:"security",icon:ShieldCheck}, {id:"about",icon:Info}
+] as const;
+const section = computed(() => sections.find(item => item.id === route.query.section)?.id ?? "general");
+const revealCode = ref(false);
+watch(section, () => { revealCode.value = false; });
+const selecting = ref(false);
 const speedClamped = ref(false);
-const maxFileSizeInput = ref<string>(String(Math.round(settingsStore.maxFileSize / (1024 * 1024))));
+const maxFileSizeInput = computed(() => String(Math.round(settingsStore.maxFileSize / MAX_FILE_BYTES_PER_MB)));
 
 const themeOptions = computed<{ value: ThemeMode; label: string; icon: typeof Sun }[]>(() => [
   { value: "light", label: t("theme.light"), icon: Sun },
@@ -60,7 +71,6 @@ function onMaxFileSizeChange(event: Event) {
   if (!Number.isFinite(mb) || mb < 0) mb = 0;
   if (mb > 102400) mb = 102400; // 100 GB sanity ceiling
   input.value = String(mb);
-  maxFileSizeInput.value = String(mb);
   settingsStore.setMaxFileSize(mb * MAX_FILE_BYTES_PER_MB);
 }
 
@@ -82,267 +92,272 @@ function toggleAutostart(value: boolean) {
 }
 
 async function changeFolder() {
-  const directory = await pickDirectory();
-  if (directory) {
-    settingsStore.setReceiveFolder(directory);
+  if (selecting.value) return;
+  selecting.value = true;
+  try {
+    const directory = await pickDirectory();
+    if (directory) settingsStore.setReceiveFolder(directory);
+  } catch {
+    appStore.pushToast("error", t("prefs.folderError"));
+  } finally {
+    selecting.value = false;
   }
 }
 </script>
 
 <template>
-  <div class="settings-page">
-    <header class="page-header">
-      <h1 class="page-title">{{ t("settings.title") }}</h1>
+  <div class="ln-page">
+    <header class="ln-top">
+      <div><h1>{{t("settings.title")}}</h1><p>{{t("prefs.note")}}</p></div>
+      <RouterLink class="ln-link" to="/help"><CircleHelp :size="16"/>{{t("help.title")}}</RouterLink>
     </header>
-
-    <div class="settings-card">
-      <LanguageSelector :model-value="locale" @update-model-value="selectLocale" />
-
-      <hr class="settings-divider" />
-
-      <section class="settings-section">
-        <div class="section-header">
-          <MonitorSmartphone :size="16" class="section-icon" />
-          <h2 class="section-title">{{ t("settings.lifecycle") }}</h2>
+    <div class="prefs">
+      <aside class="ln-panel">
+        <div class="ln-figure local ln-row">
+          <DeviceArt type="desktop"/>
+          <span class="ln-grow">
+            <strong class="ln-trunc">{{appStore.deviceName || t('prefs.deviceDefault')}}</strong>
+            <span class="ln-sub ln-trunc">{{appStore.networkName || t(appStore.serverRunning ? 'app.running':'app.stopped')}}</span>
+          </span>
         </div>
-        <div class="toggle-row">
-          <div class="toggle-info">
-            <span class="toggle-label">{{ t("settings.autostart") }}</span>
-            <span class="toggle-desc">{{ t("settings.autostartDescription") }}</span>
-          </div>
-          <AppSwitch
-            :model-value="settingsStore.autostartEnabled"
-            :aria-label="t('settings.autostart')"
-            @update:model-value="toggleAutostart"
-          />
-        </div>
-        <div class="close-behavior-row">
-          <span class="toggle-label">{{ t("settings.closeBehavior") }}</span>
-          <label v-for="option in closeOptions" :key="option.value" class="close-option">
-            <input
-              type="radio"
-              name="close-behavior"
-              :value="option.value"
-              :checked="settingsStore.closeBehavior === option.value"
-              @change="settingsStore.setCloseBehavior(option.value)"
-            />
-            <span>{{ option.label }}</span>
-          </label>
-        </div>
-      </section>
-
-      <hr class="settings-divider" />
-
-      <!-- Theme Section -->
-      <section class="settings-section">
-        <div class="section-header">
-          <Sun :size="16" class="section-icon" />
-          <h2 class="section-title">{{ t("theme.title") }}</h2>
-        </div>
-        <div class="theme-options">
-          <label
-            v-for="opt in themeOptions"
-            :key="opt.value"
-            class="theme-option"
-            :class="{ 'theme-option--active': settingsStore.themeMode === opt.value }"
-          >
-            <input
-              type="radio"
-              name="theme"
-              :value="opt.value"
-              :checked="settingsStore.themeMode === opt.value"
-              class="theme-radio"
-              @change="selectTheme(opt.value)"
-            />
-            <component :is="opt.icon" :size="18" class="theme-option-icon" />
-            <span class="theme-option-label">{{ opt.label }}</span>
-          </label>
-        </div>
-      </section>
-
-      <hr class="settings-divider" />
-
-      <!-- Receive Folder Section -->
-      <section class="settings-section">
-        <div class="section-header">
-          <FolderOpen :size="16" class="section-icon" />
-          <h2 class="section-title">{{ t("settings.receiveFolder") }}</h2>
-        </div>
-        <div class="folder-row">
-          <code class="folder-path">{{ settingsStore.receiveFolder }}</code>
-          <button class="change-btn" @click="changeFolder">{{ t("settings.change") }}</button>
-        </div>
-      </section>
-
-      <hr class="settings-divider" />
-
-      <!-- Security Section -->
-      <section class="settings-section">
-        <div class="section-header">
-          <ShieldCheck :size="16" class="section-icon" />
-          <h2 class="section-title">{{ t("settings.security") }}</h2>
-        </div>
-        <div class="toggle-row">
-          <div class="toggle-info">
-            <span class="toggle-label">{{ t("settings.requireApproval") }}</span>
-            <span class="toggle-desc">{{ t("settings.requireApprovalDescription") }}</span>
-          </div>
-          <AppSwitch
-            :model-value="settingsStore.requireApproval"
-            :aria-label="t('settings.requireApproval')"
-            @update:model-value="toggleApproval"
-          />
-        </div>
-        <div class="toggle-row">
-          <div class="toggle-info">
-            <span class="toggle-label">{{ t("settings.authorizationExpiry") }}</span>
-            <span class="toggle-desc">{{ t("settings.authorizationExpiryDescription") }}</span>
-          </div>
-          <div class="expiry-picker">
-            <button
-              v-for="option in authorizationOptions"
-              :key="String(option.value)"
-              class="expiry-chip"
-              :class="{ 'expiry-chip--active': settingsStore.authorizationExpiryHours === option.value }"
-              @click="setAuthorizationExpiryHours(option.value)"
-            >
-              {{ t(option.labelKey) }}
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <hr class="settings-divider" />
-
-      <!-- Transfer Section -->
-      <section class="settings-section">
-        <div class="section-header">
-          <Gauge :size="16" class="section-icon" />
-          <h2 class="section-title">{{ t("settings.transfer") }}</h2>
-        </div>
-        <div class="toggle-row">
-          <div class="toggle-info">
-            <span class="toggle-label">{{ t("settings.downloadSpeedLimit") }}</span>
-            <span class="toggle-desc">{{ t("settings.downloadSpeedLimitDescription") }}</span>
-          </div>
-          <div class="speed-limit-picker">
-            <input
-              type="number"
-              min="0"
-              max="1024"
-              step="1"
-              class="speed-limit-input"
-              :value="settingsStore.downloadSpeedLimitMbps"
-              @change="onSpeedLimitChange"
-            />
-            <!-- audit-9: label now matches the stored Mbps semantics -->
-            <span class="speed-limit-unit">Mbps</span>
-          </div>
-        </div>
-        <p v-if="speedClamped" class="clamp-hint">{{ t("settings.valueClamped") }}</p>
-        <div class="toggle-row">
-          <div class="toggle-info">
-            <span class="toggle-label">{{ t("settings.maxFileSize") }}</span>
-            <span class="toggle-desc">{{ t("settings.maxFileSizeDescription") }}</span>
-          </div>
-          <div class="speed-limit-picker">
-            <input
-              type="number"
-              min="0"
-              step="1"
-              class="speed-limit-input"
-              :value="maxFileSizeInput"
-              @change="onMaxFileSizeChange"
-            />
-            <span class="speed-limit-unit">MB</span>
-          </div>
-        </div>
-      </section>
-
-      <hr class="settings-divider" />
-
-      <!-- Open-source license and legal documents -->
-      <section class="settings-section">
-        <div class="section-header">
-          <FileText :size="16" class="section-icon" />
-          <h2 class="section-title">{{ t("settings.legal") }}</h2>
-        </div>
-        <p class="legal-description">
-          {{ t("settings.legalDescription") }}
-        </p>
-        <nav class="legal-links" :aria-label="t('settings.legal')">
-          <RouterLink to="/legal/terms">{{ t("settings.terms") }}</RouterLink>
-          <RouterLink to="/legal/privacy">{{ t("settings.privacy") }}</RouterLink>
-          <RouterLink to="/legal/disclaimer">{{ t("settings.disclaimer") }}</RouterLink>
+        <nav :aria-label="t('settings.title')">
+          <button v-for="option in sections" :key="option.id" class="pick ln-row" type="button"
+            @click="$router.replace({name:'settings',query:{section:option.id}})"
+            :aria-current="option.id===section?'page':undefined" :class="{picked:option.id===section}">
+            <component :is="option.icon" :size="17"/>{{ t('prefs.' + option.id) }}
+          </button>
         </nav>
-      </section>
-
-      <hr class="settings-divider" />
-
-      <!-- About Section -->
-      <section class="settings-section">
-        <div class="section-header">
-          <Info :size="16" class="section-icon" />
-          <h2 class="section-title">{{ t("settings.about") }}</h2>
-        </div>
-        <div class="about-grid">
-          <div class="about-item">
-            <span class="about-label">{{ t("settings.appName") }}</span>
-            <span class="about-value">{{ APP_NAME }}</span>
-          </div>
-          <div class="about-item">
-            <span class="about-label">{{ t("settings.version") }}</span>
-            <span class="about-value">{{ appStore.appVersion }}</span>
-          </div>
-          <div class="about-item">
-            <span class="about-label">{{ t("settings.deviceName") }}</span>
-            <span class="about-value">{{ appStore.deviceName }}</span>
-          </div>
-          <div class="about-item">
-            <span class="about-label">{{ t("settings.network") }}</span>
-            <span class="about-value">{{ appStore.networkName }}</span>
-          </div>
-          <div class="about-item">
-            <span class="about-label">{{ t("settings.localIp") }}</span>
-            <span class="about-value">{{ appStore.localIp }}</span>
-          </div>
-          <div class="about-item">
-            <span class="about-label">{{ t("settings.connectionCode") }}</span>
-            <span class="about-value about-value--mono">{{ appStore.connectionToken }}</span>
-          </div>
-        </div>
-      </section>
+      </aside>
+      <div class="ln-panel settings-card" :key="section">
+        <template v-if="section==='general'">
+          <section class="settings-section">
+            <div class="section-header">
+              <Sun :size="16" class="section-icon" />
+              <h2 class="section-title">{{ t("theme.title") }}</h2>
+            </div>
+            <div class="theme-options">
+              <label
+                v-for="opt in themeOptions"
+                :key="opt.value"
+                class="theme-option"
+                :data-mode="opt.value"
+                :class="{ 'theme-option--active': settingsStore.themeMode === opt.value }"
+              >
+                <input
+                  type="radio"
+                  name="theme"
+                  :value="opt.value"
+                  :checked="settingsStore.themeMode === opt.value"
+                  class="theme-radio"
+                  @change="selectTheme(opt.value)"
+                />
+                <span class="mini-screen" aria-hidden="true">
+                  <i/><i/><i/><b/><b/><b/><b/><b/>
+                </span>
+                <span class="theme-option-label ln-row">
+                  <component :is="opt.icon" :size="15" class="theme-option-icon" />{{opt.label}}
+                  <Check :size="15" v-if="settingsStore.themeMode === opt.value"/>
+                </span>
+              </label>
+            </div>
+          </section>
+          <hr class="settings-divider" />
+          <LanguageSelector :model-value="locale" @update-model-value="selectLocale" />
+          <hr class="settings-divider" />
+          <section class="settings-section">
+            <div class="section-header">
+              <MonitorSmartphone :size="16" class="section-icon" />
+              <h2 class="section-title">{{ t("settings.lifecycle") }}</h2>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-label">{{ t("settings.autostart") }}</span>
+                <span class="toggle-desc">{{ t("settings.autostartDescription") }}</span>
+              </div>
+              <AppSwitch
+                :model-value="settingsStore.autostartEnabled"
+                :aria-label="t('settings.autostart')"
+                @update:model-value="toggleAutostart"
+              />
+            </div>
+            <div class="close-behavior-row">
+              <span class="toggle-label">{{ t("settings.closeBehavior") }}</span>
+              <label v-for="option in closeOptions" :key="option.value" class="close-option">
+                <input
+                  type="radio"
+                  name="close-behavior"
+                  :value="option.value"
+                  :checked="settingsStore.closeBehavior === option.value"
+                  @change="settingsStore.setCloseBehavior(option.value)"
+                />
+                <span>{{ option.label }}</span>
+              </label>
+            </div>
+          </section>
+        </template>
+        <template v-if="section==='transfer'">
+          <section class="settings-section">
+            <div class="section-header">
+              <FolderOpen :size="16" class="section-icon" />
+              <h2 class="section-title">{{ t("settings.receiveFolder") }}</h2>
+            </div>
+            <div class="folder-row">
+              <code class="folder-path">{{ settingsStore.receiveFolder || t("prefs.emptyPath") }}</code>
+              <button class="change-btn" :disabled="selecting" @click="changeFolder">{{ t("settings.change") }}</button>
+            </div>
+            <p class="ln-sub explains">{{t("prefs.newFiles")}}</p>
+          </section>
+          <hr class="settings-divider" />
+          <section class="settings-section">
+            <div class="section-header">
+              <Gauge :size="16" class="section-icon" />
+              <h2 class="section-title">{{ t("settings.transfer") }}</h2>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-label">{{ t("settings.downloadSpeedLimit") }}</span>
+                <span class="toggle-desc">{{ t("settings.downloadSpeedLimitDescription") }}</span>
+              </div>
+              <div class="speed-limit-picker">
+                <input
+                  type="number"
+                  min="0"
+                  :aria-label="t('settings.downloadSpeedLimit')"
+                  max="1024"
+                  step="1"
+                  class="speed-limit-input"
+                  :value="settingsStore.downloadSpeedLimitMbps"
+                  @change="onSpeedLimitChange"
+                />
+                <!-- audit-9: label now matches the stored Mbps semantics -->
+                <span class="speed-limit-unit">Mbps</span>
+              </div>
+            </div>
+            <p v-if="speedClamped" class="clamp-hint">{{ t("settings.valueClamped") }}</p>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-label">{{ t("settings.maxFileSize") }}</span>
+                <span class="toggle-desc">{{ t("settings.maxFileSizeDescription") }}</span>
+              </div>
+              <div class="speed-limit-picker">
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  class="speed-limit-input"
+                  max="102400"
+                  :aria-label="t('settings.maxFileSize')"
+                  :value="maxFileSizeInput"
+                  @change="onMaxFileSizeChange"
+                />
+                <span class="speed-limit-unit">MB</span>
+              </div>
+            </div>
+          </section>
+        </template>
+        <template v-if="section==='security'">
+          <section class="settings-section">
+            <div class="section-header">
+              <ShieldCheck :size="16" class="section-icon" />
+              <h2 class="section-title">{{ t("settings.security") }}</h2>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-label">{{ t("settings.requireApproval") }}</span>
+                <span class="toggle-desc">{{ t("settings.requireApprovalDescription") }}</span>
+              </div>
+              <AppSwitch
+                :model-value="settingsStore.requireApproval"
+                :aria-label="t('settings.requireApproval')"
+                @update:model-value="toggleApproval"
+              />
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-label">{{ t("settings.authorizationExpiry") }}</span>
+                <span class="toggle-desc">{{ t("settings.authorizationExpiryDescription") }}</span>
+              </div>
+              <div class="expiry-picker">
+                <button
+                  v-for="option in authorizationOptions"
+                  :key="String(option.value)"
+                  class="expiry-chip"
+                  :aria-pressed="settingsStore.authorizationExpiryHours === option.value"
+                  :class="{ 'expiry-chip--active': settingsStore.authorizationExpiryHours === option.value }"
+                  @click="setAuthorizationExpiryHours(option.value)"
+                >
+                  {{ t(option.labelKey) }}
+                </button>
+              </div>
+            </div>
+            <p class="ln-inset security-note" :class="{'is-off':!settingsStore.requireApproval}">
+              {{t(settingsStore.requireApproval?'prefs.expiryNote':'prefs.safety')}}
+            </p>
+            <RouterLink class="ln-link" to="/devices">{{t("prefs.clients")}}<ChevronRight :size="15"/></RouterLink>
+          </section>
+        </template>
+        <template v-if="section==='about'">
+          <section class="settings-section">
+            <div class="section-header">
+              <Info :size="16" class="section-icon" />
+              <h2 class="section-title">{{ t("settings.about") }}</h2>
+            </div>
+            <div class="about-grid">
+              <div class="about-item">
+                <span class="about-label">{{ t("settings.appName") }}</span>
+                <span class="about-value">{{ APP_NAME }}</span>
+              </div>
+              <div class="about-item">
+                <span class="about-label">{{ t("settings.version") }}</span>
+                <span class="about-value">{{ appStore.appVersion }}</span>
+              </div>
+              <div class="about-item">
+                <span class="about-label">{{ t("settings.deviceName") }}</span>
+                <span class="about-value">{{ appStore.deviceName }}</span>
+              </div>
+              <div class="about-item">
+                <span class="about-label">{{ t("settings.network") }}</span>
+                <span class="about-value">{{ appStore.networkName }}</span>
+              </div>
+              <div class="about-item">
+                <span class="about-label">{{ t("settings.localIp") }}</span>
+                <span class="about-value">{{ appStore.localIp }}</span>
+              </div>
+              <div class="about-item">
+                <span class="about-label">{{ t("settings.connectionCode") }}</span>
+                <div class="ln-row">
+                  <span class="about-value about-value--mono">{{ !appStore.connectionToken ? '—' : revealCode ? appStore.connectionToken : '••••••' }}</span>
+                  <button v-if="appStore.connectionToken" type="button" class="ln-icon-btn"
+                    :aria-label="t(revealCode?'prefs.mask':'prefs.reveal')" :aria-pressed="revealCode" @click="revealCode=!revealCode">
+                    <component :is="revealCode?EyeOff:Eye" :size="16"/>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <RouterLink class="ln-link explains" to="/about">{{t("prefs.openAbout")}}<ChevronRight :size="15"/></RouterLink>
+          </section>
+          <hr class="settings-divider" />
+          <section class="settings-section">
+            <div class="section-header">
+              <FileText :size="16" class="section-icon" />
+              <h2 class="section-title">{{ t("settings.legal") }}</h2>
+            </div>
+            <p class="legal-description">
+              {{ t("settings.legalDescription") }}
+            </p>
+            <nav class="legal-links" :aria-label="t('settings.legal')">
+              <RouterLink to="/legal/terms">{{ t("settings.terms") }}</RouterLink>
+              <RouterLink to="/legal/privacy">{{ t("settings.privacy") }}</RouterLink>
+              <RouterLink to="/legal/disclaimer">{{ t("settings.disclaimer") }}</RouterLink>
+            </nav>
+          </section>
+        </template>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.settings-page {
-  padding: 32px;
-  max-width: 720px;
-  margin: 0 auto;
-}
-
-.page-header {
-  margin-bottom: 24px;
-}
-
-.page-title {
-  font-size: var(--text-2xl);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text-primary);
-  margin: 0;
-  line-height: var(--leading-tight);
-}
-
-.settings-card {
-  background: var(--color-surface-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
-  padding: 24px;
-}
-
 .settings-section {
   padding: 4px 0;
 }
@@ -388,11 +403,11 @@ async function changeFolder() {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 16px 24px;
+  padding: 9px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
   flex: 1;
 }
 
@@ -442,9 +457,7 @@ async function changeFolder() {
   font-size: var(--text-sm);
   font-family: var(--font-mono);
   color: var(--color-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap:anywhere; min-width:0;
 }
 
 .change-btn {
@@ -456,7 +469,7 @@ async function changeFolder() {
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
   white-space: nowrap;
 }
 
@@ -496,19 +509,19 @@ async function changeFolder() {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
-  max-width: 320px;
+  max-width: 100%;
 }
 
 .expiry-chip {
-  padding: 5px 10px;
+  padding: 8px 12px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 
 .expiry-chip:hover {
@@ -620,4 +633,66 @@ async function changeFolder() {
 .about-value--mono {
   font-family: var(--font-mono);
 }
+
+.prefs {display:grid;grid-template-columns:clamp(236px,25%,310px) minmax(0,1fr);gap:18px;align-items:start;}
+.local {padding:19px;gap:12px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;border-bottom:1px solid var(--color-border);}
+.local strong {margin-bottom:5px;font-size:var(--text-base);font-weight:var(--weight-semibold);}
+.local .device-art {width:51px;height:51px;}
+aside nav {padding:10px;display:grid;gap:2px;}
+.pick {color:var(--color-text-secondary);background:none;border:0;cursor:pointer;text-align:left;gap:12px;min-height:46px;padding:10px 14px;border-radius:var(--radius-md);font-size:var(--text-base);}
+.pick svg {flex:none;}
+.pick:hover {background:var(--color-hover);}
+.pick.picked {background:var(--color-selected);color:var(--color-text-brand);font-weight:var(--weight-semibold);}
+.settings-card {padding:22px 27px;}
+.settings-card .section-title {font-size:var(--text-md);}
+.settings-card :deep(.language-section) {display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;}
+.settings-card :deep(.language-section .section-header) {margin:0;}
+.settings-card :deep(.language-section .section-title) {font-size:var(--text-md);}
+.settings-card :deep(.language-option:focus-within),.theme-option:focus-within {outline:3px solid var(--color-ring);outline-offset:2px;}
+.theme-option {min-width:0;}
+.theme-option-label {justify-content:center;gap:6px;line-height:22px;min-height:24px;flex-wrap:wrap;}
+.theme-option--active .theme-option-label {color:var(--color-text-brand);}
+.mini-screen {width:100%;height:83px;background:#eef3fc;box-shadow:inset 0 0 0 1px #61769421;display:block;position:relative;overflow:hidden;border-radius:8px;}
+.mini-screen:before {content:"";background:#fff;position:absolute;inset:1px 1px auto;height:17px;border-radius:8px 8px 0 0;}
+.mini-screen i {position:absolute;width:4px;height:4px;top:7px;left:9px;border-radius:4px;background:#8ca1bf;opacity:.6;}
+.mini-screen i:nth-child(2) {left:16px;}.mini-screen i:nth-child(3) {left:23px;}
+.mini-screen b {position:absolute;left:6%;top:32%;height:55%;width:56%;border-radius:5px;background:#fff;}
+.mini-screen b:nth-of-type(2) {left:auto;right:6%;width:27%;}
+.mini-screen b:nth-of-type(3) {left:13%;top:44%;height:5px;width:24%;background:#2d72ff;}
+.mini-screen b:nth-of-type(4) {left:13%;top:60%;height:4px;width:38%;background:#97b8ed;}
+.mini-screen b:nth-of-type(5) {left:13%;top:70%;height:4px;width:29%;background:#bdd3f5;}
+[data-mode=dark] .mini-screen {background:#18202e;}
+[data-mode=dark] .mini-screen:before,[data-mode=dark] .mini-screen b:nth-of-type(-n + 2) {background:#29384d;}
+[data-mode=system] .mini-screen {background:linear-gradient(115deg,#eef3fc 50%,#18202e 50%);}
+[data-mode=system] .mini-screen:before {background:linear-gradient(115deg,white calc(50% + 15px),#29384d calc(50% + 15px));}
+[data-mode=system] .mini-screen b:nth-of-type(1) {background:linear-gradient(115deg,white calc(78% - 3px),#29384d calc(78% - 3px));}
+[data-mode=system] .mini-screen b:nth-of-type(2) {background:#29384d;}
+.toggle-row {padding:6px 0;line-height:1.65;}
+.toggle-row+.toggle-row {margin-top:14px;}
+.toggle-row:has(.expiry-picker) {display:grid;justify-content:stretch;gap:11px;margin-top:20px;}
+.expiry-picker {justify-content:flex-start;}
+.close-option input {accent-color:var(--color-brand-primary);}
+.security-note {margin:18px 0;padding:15px;line-height:1.7;color:var(--color-text-secondary);}
+.security-note.is-off {color:var(--ln-wait);background:var(--color-state-warning-soft);}
+.explains {margin-top:12px;}
+.about-item {min-width:0;gap:6px;}.about-value {overflow-wrap:anywhere;}
+.speed-limit-input {width:108px;font-family:var(--font-mono);font-size:var(--text-base);}
+.speed-limit-unit {width:38px;}
+.settings-card .ln-link {width:fit-content;}
+@container workspace (max-width:860px) {
+ .settings-card {padding:18px;}
+ .theme-options {gap:7px;}.mini-screen {height:65px;}
+ .theme-option {padding:6px;}
+}
+@container workspace (max-width:735px) {
+ .prefs {grid-template-columns:minmax(0,1fr);gap:12px;}
+ .local {display:none;}aside nav {display:flex;overflow:auto;}.pick {white-space:nowrap;min-height:38px;}
+}
+@media (prefers-reduced-motion:no-preference){
+ .settings-card {animation:panel-in .27s ease-out;}
+ .theme-option .mini-screen b {transition:transform var(--transition-spring);}
+ .theme-option:hover .mini-screen b:nth-of-type(2) {transform:translateY(-3px);}
+ .theme-option:hover .mini-screen b:nth-of-type(3) {transform:scaleX(1.2);transform-origin:left;}
+}
+@keyframes panel-in {from {opacity:.3;transform:translateX(5px);}to {opacity:1;transform:none;}}
 </style>

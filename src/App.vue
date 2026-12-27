@@ -10,7 +10,6 @@ import { useLegalConsent } from "./composables/useLegalConsent";
 import ToastHost from "./components/overlays/ToastHost.vue";
 import ConfirmDialog from "./components/common/ConfirmDialog.vue";
 import LegalConsentDialog from "./components/legal/LegalConsentDialog.vue";
-import FirstLaunchGuide from "./components/onboarding/FirstLaunchGuide.vue";
 import { useLocale } from "./i18n";
 
 const settingsStore = useSettingsStore();
@@ -32,14 +31,14 @@ onMounted(async () => {
   settingsStore.applyTheme();
 
   // Surface WebSocket connection loss / recovery to the user (BUG #6).
-  appStore.setupConnectionMonitor();
+  if (isDesktopApp) appStore.setupConnectionMonitor();
 
   // The Rust tray emits these events; react to them so the tray menu works.
   if (isTauri()) {
     try {
       unlisteners = await Promise.all([
         listen("tray-start-service", () => {
-          void appStore.startServer();
+          if (legalConsentStatus.value === "accepted") void appStore.startServer();
         }),
         listen("tray-stop-service", () => {
           void appStore.stopServer();
@@ -85,7 +84,9 @@ onUnmounted(() => {
     <span>{{ t("app.connectionLost") }}</span>
     <button class="reconnect-btn" @click="appStore.manualReconnect()">{{ t("app.reconnect") }}</button>
   </div>
-  <router-view />
+  <!-- DesktopLayout starts the LAN listener on mount. Keep the entire shell
+       unmounted until the owner has accepted the current local notice. -->
+  <router-view v-if="!isDesktopApp || legalConsentStatus === 'accepted'" />
   <ToastHost />
   <LegalConsentDialog
     v-if="isDesktopApp"
@@ -102,7 +103,7 @@ onUnmounted(() => {
     @confirm="confirmQuit"
     @cancel="quitPromptVisible = false"
   />
-  <FirstLaunchGuide v-if="isDesktopApp && legalConsentStatus === 'accepted'" />
+
 </template>
 
 <style scoped>

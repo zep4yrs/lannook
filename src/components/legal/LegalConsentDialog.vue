@@ -9,6 +9,7 @@ import {
 import type { LegalConsentStatus } from "@/composables/useLegalConsent";
 import { APP_NAME } from "@/config/brand";
 import { useLocale } from "@/i18n";
+import AppLogo from "@/components/common/AppLogo.vue";
 import AppDialog from "@/components/ui/AppDialog.vue";
 
 interface Props {
@@ -50,7 +51,7 @@ const documentTabs = [
     <div class="consent-body">
       <template v-if="!isDeclined">
         <header class="consent-header">
-          <div class="consent-icon"><ShieldCheck :size="24" /></div>
+          <AppLogo :size="48" />
           <div>
             <p class="consent-eyebrow">{{ t("legal.consentEyebrow") }}</p>
             <h1 id="consent-title" class="consent-title">{{ t("legal.consentTitle") }}</h1>

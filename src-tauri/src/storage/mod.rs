@@ -27,13 +27,58 @@ pub struct DeviceRecord {
     pub approved_until: Option<String>,
 }
 
+/// Early browser clients used web/phone for every computer. Restore only
+/// presentation fields for those rows, without changing ownership or tokens.
+/// Raw user agents stay on the host (including when displaying history).
+fn legacy_browser_profile<'a>(
+    platform: &'a str,
+    kind: &'a str,
+    ua: &str,
+) -> (&'a str, &'a str) {
+    if kind != "phone" {
+        return (platform, kind);
+    }
+    if platform == "ios" && ua.contains("iPad") {
+        return ("ios", "tablet");
+    }
+    if platform == "android" && ua.contains("Android") && !ua.contains("Mobile") {
+        return ("android", "tablet");
+    }
+    if platform != "web" {
+        return (platform, kind);
+    }
+    if ua.contains("Windows Phone") || ua.contains("Android") {
+        return (platform, kind);
+    }
+    if ua.contains("iPad") || (ua.contains("Macintosh") && ua.contains("Mobile/")) {
+        return ("ios", "tablet");
+    }
+    if ua.contains("Windows NT") {
+        return ("windows", "desktop");
+    }
+    if ua.contains("Macintosh") {
+        return ("macos", "desktop");
+    }
+    if ua.contains("CrOS") {
+        return ("chromeos", "desktop");
+    }
+    if ua.contains("X11") || ua.contains("Linux") {
+        return ("linux", "desktop");
+    }
+    (platform, kind)
+}
+
 fn device_from_row(row: &Row<'_>) -> rusqlite::Result<DeviceRecord> {
+    let platform: String = row.get(2)?;
+    let kind: String = row.get(3)?;
+    let user_agent: String = row.get(4)?;
+    let (platform, kind) = legacy_browser_profile(&platform, &kind, &user_agent);
     Ok(DeviceRecord {
         id: row.get(0)?,
         name: row.get(1)?,
-        platform: row.get(2)?,
-        device_type: row.get(3)?,
-        user_agent: row.get(4)?,
+        platform: platform.to_owned(),
+        device_type: kind.to_owned(),
+        user_agent,
         client_id: row.get(5)?,
         session_token: row.get(6)?,
         approved: row.get::<_, i32>(7)? != 0,
@@ -376,6 +421,12 @@ impl Database {
             ("transfers", "accepted_at", "TEXT"),
             ("transfers", "expires_at", "TEXT"),
             ("transfers", "paused_at", "TEXT"),
+            ("transfers", "dispatch_id", "TEXT"),
+            (
+                "transfers",
+                "dispatch_attempt",
+                "INTEGER NOT NULL DEFAULT 0",
+            ),
             (
                 "download_sessions",
                 "completed",
@@ -399,6 +450,7 @@ impl Database {
              CREATE INDEX IF NOT EXISTS idx_transfer_files_transfer ON transfer_files(transfer_id);
              CREATE INDEX IF NOT EXISTS idx_transfers_device ON transfers(device_id);
              CREATE INDEX IF NOT EXISTS idx_transfers_target ON transfers(target_device_id);
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_dispatch_attempt ON transfers(dispatch_id, target_device_id, dispatch_attempt) WHERE dispatch_id IS NOT NULL;
              CREATE INDEX IF NOT EXISTS idx_download_sessions_token ON download_sessions(token);
              CREATE INDEX IF NOT EXISTS idx_relay_files_transfer ON relay_files(transfer_id);
              CREATE INDEX IF NOT EXISTS idx_transfer_events_transfer ON transfer_events(transfer_id);
@@ -1101,6 +1153,10 @@ impl Database {
             .lock()
             .map_err(|e| AppError::Database(format!("Lock poisoned: {}", e)))?;
 
+        Self::insert_transfer_using(&conn, transfer)
+    }
+
+    fn insert_transfer_using(conn: &Connection, transfer: &TransferRecord) -> AppResult<()> {
         conn.execute(
             "INSERT INTO transfers (id, device_id, direction, status, total_bytes, transferred_bytes, file_count, save_path, created_at, completed_at, target_device_id, relay_stage, accepted_at, expires_at, paused_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
@@ -1125,6 +1181,71 @@ impl Database {
         .map_err(|e| AppError::Database(format!("Insert transfer failed: {}", e)))?;
 
         Ok(())
+    }
+
+    /// Publish invitations and their file lists together. A failed insert
+    /// cannot leave an empty or partially addressed request visible to a phone.
+    pub fn insert_desktop_invitations(
+        &self,
+        batch: &[(TransferRecord, Vec<TransferFileRecord>)],
+        dispatch: Option<(&str, i64)>,
+    ) -> AppResult<()> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        for (transfer, files) in batch {
+            Self::insert_transfer_using(&tx, transfer)?;
+            if let Some((id, attempt)) = dispatch {
+                tx.execute(
+                    "UPDATE transfers SET dispatch_id=?1, dispatch_attempt=?2 WHERE id=?3",
+                    params![id, attempt, transfer.id],
+                )
+                .map_err(|e| AppError::Database(format!("Cannot attach dispatch: {e}")))?;
+            }
+            for file in files {
+                if file.transfer_id != transfer.id {
+                    return Err(AppError::Database("Mismatched transfer id".into()));
+                }
+                Self::insert_transfer_file_using(&tx, file)?;
+            }
+        }
+        tx.commit().map_err(|e| AppError::Database(e.to_string()))
+    }
+
+    /// These associations are only joined into the trusted desktop view.
+    /// A mobile client cannot learn who else received the same files.
+    pub fn desktop_dispatches(&self) -> AppResult<HashMap<String, (String, i64)>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let mut stmt = conn.prepare(
+            "SELECT id,dispatch_id,dispatch_attempt FROM transfers WHERE dispatch_id IS NOT NULL AND direction='download_from_host'"
+        ).map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        rows.collect::<Result<_, _>>()
+            .map_err(|e| AppError::Database(e.to_string()))
+    }
+
+    pub fn latest_dispatch_member(&self, transfer_id: &str) -> AppResult<Option<(String, i64)>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        conn.query_row(
+            "SELECT t.dispatch_id, t.dispatch_attempt FROM transfers t
+             WHERE t.id=?1 AND t.dispatch_id IS NOT NULL AND t.direction='download_from_host'
+               AND t.status IN ('failed','expired','cancelled')
+               AND NOT EXISTS (SELECT 1 FROM transfers newer WHERE newer.dispatch_id=t.dispatch_id
+                  AND newer.target_device_id=t.target_device_id AND newer.dispatch_attempt > t.dispatch_attempt)",
+            [transfer_id], |row| Ok((row.get(0)?,row.get(1)?)))
+            .optional().map_err(|e| AppError::Database(e.to_string()))
     }
 
     pub fn get_transfer(&self, id: &str) -> AppResult<Option<TransferRecord>> {
@@ -1373,6 +1494,10 @@ impl Database {
             .lock()
             .map_err(|e| AppError::Database(format!("Lock poisoned: {}", e)))?;
 
+        Self::insert_transfer_file_using(&conn, file)
+    }
+
+    fn insert_transfer_file_using(conn: &Connection, file: &TransferFileRecord) -> AppResult<()> {
         conn.execute(
             "INSERT INTO transfer_files (id, transfer_id, name, size, mime_type, chunk_size, total_chunks, completed_chunks, sha256, save_path, status)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -1563,6 +1688,19 @@ impl Database {
     /// completed by this call, or `false` if it was already marked completed
     /// (i.e. the operation is idempotent and callers should not increment
     /// progress counters again).
+    pub fn chunk_received(&self, file_id: &str, chunk_index: i32) -> AppResult<bool> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Database(format!("Lock poisoned: {}", e)))?;
+        conn.query_row(
+            "SELECT completed FROM chunks WHERE file_id = ?1 AND chunk_index = ?2",
+            params![file_id, chunk_index],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(|e| AppError::Database(format!("Query chunk failed: {}", e)))
+    }
+
     pub fn mark_chunk_completed(&self, file_id: &str, chunk_index: i32) -> AppResult<bool> {
         let conn = self
             .conn
@@ -2198,6 +2336,28 @@ fn device_fingerprint(device: &DeviceRecord) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_browser_metadata_restores_computers_and_tablets_without_touching_explicit_types() {
+        let rows = [
+            ("web", "phone", "Windows NT 10.0; Win64", "windows", "desktop"),
+            ("web", "phone", "X11; Linux x86_64", "linux", "desktop"),
+            ("web", "phone", "Macintosh; Intel Mac OS", "macos", "desktop"),
+            ("web", "phone", "Macintosh Mobile/15E148", "ios", "tablet"),
+            ("android", "phone", "Linux; Android; Mobile", "android", "phone"),
+            ("android", "phone", "Linux; Android; Pixel Tablet", "android", "tablet"),
+            ("ios", "phone", "iPad; CPU OS 17", "ios", "tablet"),
+            ("windows", "laptop", "Windows NT 11", "windows", "laptop"),
+            ("web", "browser", "", "web", "browser"),
+        ];
+        for (platform, kind, ua, expected_platform, expected_kind) in rows {
+            assert_eq!(
+                legacy_browser_profile(platform, kind, ua),
+                (expected_platform, expected_kind)
+            );
+        }
+    }
+
 
     fn test_db_path(label: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(

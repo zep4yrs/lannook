@@ -12,6 +12,34 @@ export interface ApiError {
   message: string;
 }
 
+export class HttpError extends Error {
+  constructor(readonly status: number, message: string, readonly code?: string) {
+    super(message);
+    this.name = "HttpError";
+  }
+}
+
+function httpError(status: number, payload: unknown) {
+  const error = (payload as ApiErrorEnvelope | null)?.error;
+  return new HttpError(status, getApiErrorMessage(payload, status),
+    error && typeof error === "object" ? error.code : undefined);
+}
+
+export interface TransferCreated {
+  transferId: string;
+  files: Array<{ id: string; name: string; chunkSize: number; totalChunks: number }>;
+}
+
+export interface ResumeInfo {
+  transferId: string;
+  status: string;
+  direction: string;
+  totalBytes: number;
+  transferredBytes: number;
+  files: Array<{ fileId: string; fileName: string; size: number; completedChunks: number[];
+    totalChunks: number; status: string }>;
+}
+
 interface ApiErrorEnvelope {
   error?: ApiError | string;
 }
@@ -34,7 +62,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const payload: unknown = await res.json().catch(() => null);
-    throw new Error(getApiErrorMessage(payload, res.status));
+    throw httpError(res.status, payload);
   }
   return res.json();
 }
@@ -100,9 +128,11 @@ export function getAvailableDevices(sessionToken: string) {
 
 export function createTransfer(
   files: { name: string; size: number; mimeType?: string }[],
-  sessionToken: string
+  sessionToken: string,
+  signal?: AbortSignal
 ) {
-  return request("/api/transfers", {
+  return request<TransferCreated>("/api/transfers", {
+    signal,
     method: "POST",
     body: JSON.stringify({ files, sessionToken }),
   });
@@ -111,26 +141,30 @@ export function createTransfer(
 export function getCompletedChunks(
   transferId: string,
   sessionToken: string,
-  fileId?: string
+  fileId?: string,
+  signal?: AbortSignal
 ): Promise<number[]> {
   const query = fileId ? `?fileId=${encodeURIComponent(fileId)}` : "";
   return request<{ transferId: string; completedChunks: number[] }>(
     `/api/transfers/${transferId}/chunks${query}`,
     {
+      signal,
       headers: { Authorization: `Bearer ${sessionToken}` },
     }
   ).then((res) => res.completedChunks ?? []);
 }
 
-export function completeTransfer(transferId: string, sessionToken: string) {
+export function completeTransfer(transferId: string, sessionToken: string, signal?: AbortSignal) {
   return request(`/api/transfers/${transferId}/complete`, {
+    signal,
     method: "POST",
     headers: { Authorization: `Bearer ${sessionToken}` },
   });
 }
 
-export function cancelTransferApi(transferId: string, sessionToken: string) {
-  return request(`/api/transfers/${transferId}/cancel`, {
+export function cancelTransferApi(transferId: string, sessionToken: string, signal?: AbortSignal) {
+  return request<{ status?: string; alreadyFinal?: boolean }>(`/api/transfers/${transferId}/cancel`, {
+    signal,
     method: "POST",
     headers: { Authorization: `Bearer ${sessionToken}` },
   });
@@ -179,37 +213,41 @@ export function uploadChunkWithProgress(
   data: ArrayBuffer,
   sessionToken: string,
   onUploadProgress: (loadedBytes: number, totalBytes: number) => void,
-  fileId?: string
+  fileId?: string,
+  signal?: AbortSignal
 ): Promise<void> {
   const query = fileId ? `?fileId=${encodeURIComponent(fileId)}` : "";
   const url = `${BASE}/api/transfers/${transferId}/chunks/${chunkIndex}${query}`;
 
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new Error("cancelled")); return; }
     const request = new XMLHttpRequest();
     request.open("POST", url);
     request.setRequestHeader("Authorization", `Bearer ${sessionToken}`);
     request.setRequestHeader("Content-Type", "application/octet-stream");
 
+    request.timeout = 45_000;
+    const abort = () => request.abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    request.onloadend = () => signal?.removeEventListener("abort", abort);
+    request.ontimeout = () => reject(new Error("Upload timed out"));
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) {
         onUploadProgress(event.loaded, event.total);
       }
     };
     request.onerror = () => reject(new Error("Network error while uploading chunk"));
-    request.onabort = () => reject(new Error("Upload cancelled"));
+    request.onabort = () => reject(new Error("cancelled"));
     request.onload = () => {
       if (request.status >= 200 && request.status < 300) {
         resolve();
         return;
       }
 
-      let message = `HTTP ${request.status}`;
-      try {
-        message = getApiErrorMessage(JSON.parse(request.responseText), request.status);
-      } catch {
-        // A non-JSON error response still has a useful HTTP status.
-      }
-      reject(new Error(message));
+      let payload: unknown;
+      try { payload = JSON.parse(request.responseText); }
+      catch { /* httpError retains the HTTP status. */ }
+      reject(httpError(request.status, payload));
     };
     request.send(data);
   });
@@ -238,17 +276,19 @@ export function pauseTransferApi(transferId: string, sessionToken: string) {
   });
 }
 
-export function resumeTransferApi(transferId: string, sessionToken: string) {
+export function resumeTransferApi(transferId: string, sessionToken: string, signal?: AbortSignal) {
   return request(`/api/transfers/${transferId}/resume`, {
+    signal,
     method: "POST",
     headers: { Authorization: `Bearer ${sessionToken}` },
   });
 }
 
-export function getResumeInfo(transferId: string, sessionToken: string) {
-  return request<{ completedChunks: number[]; totalChunks: number }>(
+export function getResumeInfo(transferId: string, sessionToken: string, signal?: AbortSignal) {
+  return request<ResumeInfo>(
     `/api/transfers/${transferId}/resume-info`,
     {
+      signal,
       headers: { Authorization: `Bearer ${sessionToken}` },
     }
   );
@@ -264,9 +304,11 @@ export function createRelay(
   files: { name: string; size: number; mimeType?: string }[],
   sourceDeviceId: string,
   targetDeviceId: string,
-  sessionToken: string
+  sessionToken: string,
+  signal?: AbortSignal
 ) {
-  return request("/api/transfers/relay", {
+  return request<TransferCreated>("/api/transfers/relay", {
+    signal,
     method: "POST",
     headers: { Authorization: `Bearer ${sessionToken}` },
     body: JSON.stringify({ files, sourceDeviceId, targetDeviceId, sessionToken }),

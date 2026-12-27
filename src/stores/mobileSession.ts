@@ -1,3 +1,4 @@
+import { browserProfile, browserName, type DeviceProfile } from "@/utils/deviceProfile";
 import { defineStore } from "pinia";
 import { shallowRef } from "vue";
 import {
@@ -73,6 +74,31 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
   const receiveError = shallowRef<string | null>(null);
   const pendingReceiveTransfer = shallowRef<IncomingTransfer | null>(null);
   const showReceiveDialog = shallowRef(false);
+  const receivedReceipt = shallowRef<{id:string;count:number} | null>(null);
+  // Hold subsequent requests on the host until the current decision/download is finished.
+  let pendingFetch = 0;
+  let pendingExpiry = 0;
+  function queueIncoming(request: IncomingTransfer) {
+    if (pendingReceiveTransfer.value || !isApproved.value) return;
+    const expires = request.expiresAt ? Date.parse(request.expiresAt) : NaN;
+    if (Number.isFinite(expires) && expires <= Date.now()) return;
+    pendingReceiveTransfer.value = request;
+    showReceiveDialog.value = false;
+    if (Number.isFinite(expires)) {
+      pendingExpiry = window.setTimeout(() => {
+        if (request.id !== pendingReceiveTransfer.value?.id || isReceiving.value || receiveDownloads.value.length) return;
+        clearIncomingRequest();
+        void refreshPendingReceiveTransfers();
+      },Math.min(2147483647, Math.max(1, expires - Date.now())));
+    }
+  }
+
+  function receivedAll(transfer: IncomingTransfer) {
+    if (pendingReceiveTransfer.value?.id !== transfer.id) return;
+    receivedReceipt.value = {id:transfer.id, count:transfer.files.length};
+    clearIncomingRequest();
+    void refreshPendingReceiveTransfers();
+  }
   // Live per-file download state consumed by ReceiveRequestDialog (audit-30).
   const receiveDownloads = shallowRef<ReceiveDownloadItem[]>([]);
   const isReceiving = shallowRef(false);
@@ -98,7 +124,7 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
     return model && model.length > 1 && model.toLowerCase() !== "wv" ? model : null;
   }
 
-  async function getBrowserDeviceName(clientId: string): Promise<string> {
+  async function getBrowserDeviceName(clientId: string, profile: DeviceProfile): Promise<string> {
     const ua = navigator.userAgent;
     if (/Android/.test(ua)) {
       const userAgentData = (navigator as Navigator & { userAgentData?: UserAgentDataLike })
@@ -115,16 +141,7 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
     }
 
     const suffix = clientId.slice(-4).toUpperCase();
-    if (/iPhone/.test(ua)) return `iPhone · ${suffix}`;
-    if (/iPad/.test(ua)) return `iPad · ${suffix}`;
-    return `Web · ${suffix}`;
-  }
-
-  function detectPlatform(): string {
-    const ua = navigator.userAgent;
-    if (/iPhone|iPad/.test(ua)) return "ios";
-    if (/Android/.test(ua)) return "android";
-    return "web";
+    return `${browserName(profile)} · ${suffix}`;
   }
 
   function createClientId(): string {
@@ -165,6 +182,8 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
   }
 
   function clearIncomingRequest() {
+    pendingFetch++;
+    clearTimeout(pendingExpiry);
     pendingReceiveTransfer.value = null;
     showReceiveDialog.value = false;
     receiveError.value = null;
@@ -213,6 +232,7 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
         }
       }
     );
+    if (!isApproved.value || pendingReceiveTransfer.value?.id !== transferId || deviceId.value !== device) return;
     saveBlobToDevice(blob, file.name);
   }
 
@@ -224,7 +244,7 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
     const transfer = activeReceiveTransfer;
     if (!token || !deviceId.value || !transfer || isReceiving.value) return;
     const file = transfer.files.find((entry) => entry.id === fileId);
-    if (!file) return;
+    if (!file || !receiveDownloads.value.some(item=>item.fileId===fileId && item.status==="failed")) return;
     // A consumed one-time token falls back to the session credential; the
     // backend decides whether it still authorizes this device.
     const authToken = activeDownloadTokens.get(fileId) ?? token;
@@ -233,19 +253,21 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
     patchDownloadItem(fileId, { status: "downloading", error: undefined, loadedBytes: 0 });
     try {
       await downloadSingleFile(transfer.id, authToken, deviceId.value, file);
+      if (transfer !== activeReceiveTransfer) return;
       patchDownloadItem(fileId, { status: "done" });
       const items = receiveDownloads.value;
       if (items.every((item) => item.status === "done")) {
-        void refreshPendingReceiveTransfers();
+        receivedAll(transfer);
       }
     } catch (error) {
+      if (transfer !== activeReceiveTransfer) return;
       console.error("[mobile-session] Retry download failed:", error);
       patchDownloadItem(fileId, {
         status: "failed",
         error: error instanceof Error ? error.message : translate("mobile.receiveFailed"),
       });
     } finally {
-      isReceiving.value = false;
+      if (transfer === activeReceiveTransfer) isReceiving.value = false;
     }
   }
 
@@ -254,7 +276,7 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
     const transfer = pendingReceiveTransfer.value;
     if (!token || !deviceId.value || !transfer || transfer.id !== transferId) return;
     // Guard against double-taps while a download batch is in flight.
-    if (isReceiving.value) return;
+    if (isReceiving.value || receiveDownloads.value.length) return;
 
     receiveError.value = null;
     isReceiving.value = true;
@@ -273,12 +295,16 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
         downloadTokens?: Array<{ fileId: string; downloadToken: string }>;
       };
     } catch (error) {
+      if (transfer !== activeReceiveTransfer) return;
       isReceiving.value = false;
+      receiveDownloads.value = [];
+      activeReceiveTransfer = null;
       receiveError.value = error instanceof Error ? error.message : translate("mobile.receiveFailed");
       console.error("[mobile-session] Failed to accept transfer:", error);
       return;
     }
 
+    if (transfer !== activeReceiveTransfer || token !== sessionToken.value) return;
     // The one-time download tokens travel in the Authorization header so they
     // never land in browser history or server access logs.
     activeDownloadTokens = new Map(
@@ -287,6 +313,7 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
 
     let failedCount = 0;
     for (const [index, file] of transfer.files.entries()) {
+      if (transfer !== activeReceiveTransfer || !isApproved.value) return;
       patchDownloadItem(file.id, { status: "downloading", loadedBytes: 0 });
       try {
         const authToken = activeDownloadTokens.get(file.id);
@@ -294,8 +321,10 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
           throw new Error(translate("mobile.noDownloadCredential", { name: file.name }));
         }
         await downloadSingleFile(transferId, authToken, deviceId.value, file);
+        if (transfer !== activeReceiveTransfer) return;
         patchDownloadItem(file.id, { status: "done" });
       } catch (error) {
+        if (transfer !== activeReceiveTransfer) return;
         failedCount += 1;
         console.error("[mobile-session] Download failed for file:", file.name, error);
         patchDownloadItem(file.id, {
@@ -311,10 +340,10 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
       }
     }
 
+    if (transfer !== activeReceiveTransfer) return;
     isReceiving.value = false;
     if (failedCount === 0) {
-      clearIncomingRequest();
-      void refreshPendingReceiveTransfers();
+      receivedAll(transfer);
     } else {
       receiveError.value = translate("mobile.partialReceiveFailed", { count: failedCount });
     }
@@ -322,8 +351,8 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
 
   async function refreshPendingReceiveTransfers() {
     const token = sessionToken.value;
-    if (!token || !isApproved.value) return;
-
+    if (!token || !isApproved.value || pendingReceiveTransfer.value) return;
+    const sequence = ++pendingFetch;
     try {
       const response = (await getPendingTransfersApi(token)) as {
         transfers?: Array<{
@@ -334,17 +363,17 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
           expiresAt?: string;
         }>;
       };
-      const pending = response.transfers?.[0];
-      if (!pending || pendingReceiveTransfer.value?.id === pending.id) return;
+      if (sequence !== pendingFetch || token !== sessionToken.value) return;
+      const pending = response.transfers?.find(t => !t.expiresAt || !(Date.parse(t.expiresAt) <= Date.now()));
+      if (!pending) return;
 
-      pendingReceiveTransfer.value = {
+      queueIncoming({
         id: pending.id,
         sourceDeviceName: pending.sourceDeviceName || translate("mobile.unknownDevice"),
         files: pending.files ?? [],
         totalBytes: pending.totalBytes ?? 0,
         expiresAt: pending.expiresAt,
-      };
-      showReceiveDialog.value = true;
+      });
     } catch (error) {
       console.warn("[mobile-session] Failed to load pending transfers:", error);
     }
@@ -365,7 +394,7 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
     const expectedDeviceId = deviceId.value;
     try {
       const state = await getCurrentDevice(token);
-      if (state.deviceId !== expectedDeviceId || expectedDeviceId !== deviceId.value) return;
+      if (sessionToken.value !== token || state.deviceId !== expectedDeviceId || expectedDeviceId !== deviceId.value) return;
 
       if (state.approved) {
         markDeviceApproved();
@@ -407,14 +436,13 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
     const transferId = data?.transferId ?? data?.id;
     if (!data || !transferId || pendingReceiveTransfer.value?.id === transferId) return;
 
-    pendingReceiveTransfer.value = {
+    queueIncoming({
       id: transferId,
       sourceDeviceName: data.sourceDeviceName || translate("mobile.unknownDevice"),
       files: data.files ?? [],
       totalBytes: data.totalBytes ?? 0,
       expiresAt: data.expiresAt,
-    };
-    showReceiveDialog.value = true;
+    });
   }
 
   function handleDeviceApproved(msg: { payload?: Record<string, unknown> }) {
@@ -436,6 +464,7 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
       socketConnected = true;
       connectionPhase.value = isApproved.value ? "connected" : "pending_approval";
       void syncApprovalState();
+      void refreshPendingReceiveTransfers();
       return;
     }
     if (state === "connecting") {
@@ -455,10 +484,20 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
     connectionError.value = translate("mobile.realtimeReconnectFailed");
   }
 
+  function clearWithdrawn(msg: { payload?: Record<string, unknown> }) {
+    const id = msg.payload?.transferId ?? msg.payload?.transfer_id;
+    if (!id || id !== pendingReceiveTransfer.value?.id || isReceiving.value) return;
+    clearIncomingRequest();
+    void refreshPendingReceiveTransfers();
+  }
+
   function bindSocketListeners() {
     if (!listenersBound) {
       listenersBound = true;
       wsClient.on("transfer.requested", handleTransferRequested);
+      wsClient.on("transfer.cancelled", clearWithdrawn);
+      wsClient.on("transfer.expired", clearWithdrawn);
+      wsClient.on("transfer.deleted", clearWithdrawn);
       wsClient.on("device.approved", handleDeviceApproved);
       wsClient.on("device.rejected", handleDeviceRejected);
       wsClient.on("connection.state", handleConnectionState);
@@ -512,10 +551,10 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
       // Storage may be unavailable; registration without a proof still works,
       // it just requires a fresh approval.
     }
+    const profile = browserProfile(navigator);
     return registerDevice({
-      name: await getBrowserDeviceName(clientId),
-      platform: detectPlatform(),
-      deviceType: "phone",
+      name: await getBrowserDeviceName(clientId, profile),
+      ...profile,
       userAgent: navigator.userAgent,
       clientId,
       token,
@@ -549,6 +588,7 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
     }
     if (nextPairingToken === pairingToken && isReady.value) {
       void syncApprovalState();
+      void refreshPendingReceiveTransfers();
       return;
     }
 
@@ -630,11 +670,11 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
 
   async function rejectIncomingTransfer(transferId: string) {
     const token = sessionToken.value;
-    if (!token) return;
-
+    if (!token || transferId !== pendingReceiveTransfer.value?.id || isReceiving.value) return;
     receiveError.value = null;
     try {
-      await rejectTransfer(transferId, token);
+      if (!receiveDownloads.value.length) await rejectTransfer(transferId, token);
+      if (token !== sessionToken.value || transferId !== pendingReceiveTransfer.value?.id) return;
       clearIncomingRequest();
       void refreshPendingReceiveTransfers();
     } catch (error) {
@@ -653,6 +693,7 @@ export const useMobileSessionStore = defineStore("mobileSession", () => {
     receiveError,
     pendingReceiveTransfer,
     showReceiveDialog,
+    receivedReceipt,
     receiveDownloads,
     isReceiving,
     initialize,

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { useRouter, RouterLink } from "vue-router";
+import { useRoute, useRouter, RouterLink } from "vue-router";
 import { ArrowLeft, Download, Send, ShieldCheck, Wifi } from "lucide-vue-next";
 import { useLocale } from "@/i18n";
 
 // audit-33: phones only ever saw Send/Transfers; a lightweight FAQ plus the
 // legal entries give the mobile web app its first help surface.
+const route = useRoute();
 const router = useRouter();
 const { t } = useLocale();
 
@@ -51,9 +52,9 @@ const faqs = computed(() => [
       <div class="section-heading"><ShieldCheck :size="17" /><h2>{{ t("mobileHelp.privacyTitle") }}</h2></div>
       <p>{{ t("mobileHelp.privacyDesc") }}</p>
       <nav class="legal-links" :aria-label="t('settings.legal')">
-        <RouterLink :to="{ name: 'legal-document', params: { documentType: 'terms' } }">{{ t("settings.terms") }}</RouterLink>
-        <RouterLink :to="{ name: 'legal-document', params: { documentType: 'privacy' } }">{{ t("settings.privacy") }}</RouterLink>
-        <RouterLink :to="{ name: 'legal-document', params: { documentType: 'disclaimer' } }">{{ t("settings.disclaimer") }}</RouterLink>
+        <RouterLink :to="{ name: 'mobile-legal', query: route.query, params: { documentType: 'terms' } }">{{ t("settings.terms") }}</RouterLink>
+        <RouterLink :to="{ name: 'mobile-legal', query: route.query, params: { documentType: 'privacy' } }">{{ t("settings.privacy") }}</RouterLink>
+        <RouterLink :to="{ name: 'mobile-legal', query: route.query, params: { documentType: 'disclaimer' } }">{{ t("settings.disclaimer") }}</RouterLink>
       </nav>
     </section>
 

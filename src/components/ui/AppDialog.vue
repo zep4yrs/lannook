@@ -85,7 +85,8 @@ function onOpenUpdate(value: boolean) {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
-  background: rgba(15, 23, 42, 0.46);
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter:blur(3px);
 }
 
 .app-dialog__card {
@@ -153,5 +154,11 @@ function onOpenUpdate(value: boolean) {
   .app-overlay-leave-active,
   .app-card-enter-active,
   .app-card-leave-active { transition-duration: 1ms; }
+}
+@media (max-height:710px) {
+ .app-dialog__card--lg {max-height:calc(100dvh - 28px);}
+}
+@media (max-width:540px) {
+ .app-dialog__card--center {width:min(calc(100vw - 24px),var(--app-dialog-width,520px));max-height:calc(100dvh - 28px - env(safe-area-inset-top) - env(safe-area-inset-bottom));}
 }
 </style>

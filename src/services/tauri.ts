@@ -182,6 +182,19 @@ export async function sendFilesToDevice(
   return invoke("send_files_to_device", { filePaths, targetDeviceId });
 }
 
+export interface DispatchResult {
+  dispatchId: string;
+  members: SendTransferResult[];
+}
+
+export function sendFilesToDevices(filePaths: string[], targetDeviceIds: string[]): Promise<DispatchResult> {
+  return invoke("send_files_to_devices", { filePaths, targetDeviceIds });
+}
+
+export function resendDispatchMember(transferId: string): Promise<DispatchResult> {
+  return invoke("resend_dispatch_member", { transferId });
+}
+
 export async function getPendingTransfers(): Promise<unknown[]> {
   const json = await invoke<string>("get_pending_transfers");
   return JSON.parse(json);

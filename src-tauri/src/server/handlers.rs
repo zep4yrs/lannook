@@ -869,6 +869,7 @@ pub async fn upload_chunk(
 ) -> AppResult<Json<serde_json::Value>> {
     // Validate session
     let token = extract_bearer_token(&headers).ok_or(AppError::InvalidToken)?;
+    let _upload = super::lock_upload(&state, &transfer_id).await;
     let device = validate_approved_session(&state, &token).await?;
 
     let file_id = params.get("fileId").cloned();
@@ -931,6 +932,18 @@ pub async fn upload_chunk(
             body.len()
         )));
     }
+    // Once the host has acknowledged a chunk a lost HTTP response must
+    // never cause those bytes to be written a second time.
+    if state.lock().await.db.chunk_received(&file_record.id, chunk_index)? {
+        return Ok(Json(json!({
+            "success": true,
+            "chunkIndex": chunk_index,
+            "completedChunks": file_record.completed_chunks,
+            "totalChunks": file_record.total_chunks,
+            "alreadyReceived": true,
+        })));
+    }
+
     let receive_path = PathBuf::from(&receive_folder);
 
     // Resolve the temp file path. Relay transfers write chunks into a
@@ -1115,6 +1128,7 @@ pub async fn complete_transfer(
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
     let token = extract_bearer_token(&headers).ok_or(AppError::InvalidToken)?;
+    let _upload = super::lock_upload(&state, &transfer_id).await;
     let device = validate_approved_session(&state, &token).await?;
 
     let (transfer, receive_folder, files) = {
@@ -1128,6 +1142,9 @@ pub async fn complete_transfer(
         }
         if transfer.status == "cancelled" {
             return Err(AppError::TransferCancelled);
+        }
+        if transfer.status == "paused" {
+            return Err(AppError::TransferPaused);
         }
         if transfer.status == "completed" {
             // Completion requests are idempotent. A mobile browser can retry
@@ -1180,7 +1197,22 @@ pub async fn complete_transfer(
         HashMap::new()
     };
 
+    // Validate every member before publishing the first file. A missing
+    // chunk at the end of the batch must not strand its earlier members.
+    let mut staged = Vec::with_capacity(files.len());
     for file_record in &files {
+        if file_record.status == "completed" {
+            // A previous finalization may have published only some files
+            // (e.g. storage became unavailable). Never publish them twice.
+            let saved = file_record.save_path.as_ref().ok_or_else(||
+                AppError::Internal("Missing receipt for a completed file".to_string()))?;
+            let meta = tokio::fs::metadata(saved).await.map_err(AppError::Io)?;
+            if !meta.is_file() || meta.len() != file_record.size as u64 {
+                return Err(AppError::Internal("Previously saved file changed".to_string()));
+            }
+            staged.push((file_record, None));
+            continue;
+        }
         let temp_path = if is_relay {
             let tp = relay_temp_paths.get(&file_record.id).ok_or_else(|| {
                 AppError::Internal(format!("Relay temp path missing for {}", file_record.name))
@@ -1287,6 +1319,16 @@ pub async fn complete_transfer(
 
         // Compute SHA-256 with live progress so the transfer center shows a
         // real verification bar instead of an indefinite "verifying" state.
+        staged.push((file_record, Some(temp_path)));
+    }
+
+    for (file_record, staged_path) in staged {
+        let Some(temp_path) = staged_path else {
+            if let Some(path) = &file_record.save_path {
+                save_paths.push(path.clone());
+            }
+            continue;
+        };
         let progress_tx = {
             let s = state.lock().await;
             s.event_tx.clone()
@@ -1321,21 +1363,24 @@ pub async fn complete_transfer(
                 sha256
             );
         } else {
-            // Determine final path with unique name
-            let final_path = transfer::unique_filename(&receive_path, &file_record.name);
-
-            // Rename temp file to final destination
-            tokio::fs::rename(&temp_path, &final_path)
-                .await
-                .map_err(AppError::Io)?;
-
+            // Reserve the final name atomically. A second phone may be
+            // finishing an identically named file on another transfer.
+            let final_path = transfer::publish_unique(&temp_path, &receive_path, &file_record.name)
+                .await.map_err(AppError::Io)?;
             let final_path_str = final_path.to_string_lossy().to_string();
-            save_paths.push(final_path_str.clone());
-
-            // Update file record
-            {
+            let receipt = {
                 let s = state.lock().await;
-                s.db.complete_transfer_file(&file_record.id, &sha256, &final_path_str)?;
+                s.db.complete_transfer_file(&file_record.id, &sha256, &final_path_str)
+            };
+            if let Err(error) = receipt {
+                // Keep the staged copy if recording the receipt failed.
+                // The published file may already be open or changed by its
+                // owner; do not delete or overwrite it on this error path.
+                return Err(error);
+            }
+            save_paths.push(final_path_str.clone());
+            if let Err(error) = tokio::fs::remove_file(&temp_path).await {
+                tracing::warn!("Failed to remove a completed staging file: {}", error);
             }
 
             tracing::info!(
@@ -1402,7 +1447,7 @@ pub async fn complete_transfer(
             "success": true,
             "transferId": transfer_id,
             "relayStage": "waiting_for_target",
-            "files": save_paths,
+            "fileCount": save_paths.len(),
         })));
     }
 
@@ -1442,8 +1487,7 @@ pub async fn complete_transfer(
     Ok(Json(json!({
         "success": true,
         "transferId": transfer_id,
-        "savePath": save_path,
-        "files": save_paths,
+        "fileCount": save_paths.len(),
     })))
 }
 
@@ -1454,6 +1498,7 @@ pub async fn cancel_transfer(
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
     let token = extract_bearer_token(&headers).ok_or(AppError::InvalidToken)?;
+    let _upload = super::lock_upload(&state, &transfer_id).await;
     let device = validate_approved_session(&state, &token).await?;
 
     let (receive_folder, files, direction) = {
@@ -1598,7 +1643,7 @@ pub async fn list_transfers(
             "speedBytesPerSecond": telemetry.speed_bytes_per_second,
             "remainingSeconds": telemetry.remaining_seconds,
             "progress": progress,
-            "savePath": t.save_path,
+            // Local filesystem paths only belong in desktop receipts.
             "createdAt": t.created_at,
             "completedAt": t.completed_at,
             "relayStage": t.relay_stage,
@@ -2143,6 +2188,7 @@ pub async fn pause_transfer(
 ) -> AppResult<Json<serde_json::Value>> {
     let token = extract_bearer_token(&headers).ok_or(AppError::InvalidToken)?;
 
+    let _upload = super::lock_upload(&state, &transfer_id).await;
     let device = validate_approved_session(&state, &token).await?;
     {
         let s = state.lock().await;
@@ -2194,6 +2240,7 @@ pub async fn resume_transfer(
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
     let token = extract_bearer_token(&headers).ok_or(AppError::InvalidToken)?;
+    let _upload = super::lock_upload(&state, &transfer_id).await;
     let device = validate_approved_session(&state, &token).await?;
 
     {

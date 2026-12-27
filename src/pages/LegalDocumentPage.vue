@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { useRouter } from "vue-router";
-import { ArrowLeft, FileText, Scale, ShieldCheck } from "lucide-vue-next";
+import { computed, onMounted, onUnmounted, ref, watch, nextTick } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { ArrowLeft, ArrowUp, FileText, Scale, ShieldCheck } from "lucide-vue-next";
 import { legalConfig } from "@/config/legal";
 import { useLocale } from "@/i18n";
 import {
@@ -16,6 +16,64 @@ interface Props {
 
 const props = defineProps<Props>();
 const router = useRouter();
+const route = useRoute();
+const mobile = computed(() => route.name === 'mobile-legal');
+const types = ["privacy", "terms", "disclaimer"] as const;
+const reader = ref<HTMLElement>();
+const active = ref(0);
+const progress = ref(0);
+let container: HTMLElement | Window | undefined;
+let frame = 0;
+
+function back() {
+  if (window.history.state?.back) router.back();
+  else if (mobile.value) void router.replace({name:"mobile-help",query:route.query});
+  else void router.replace("/help");
+}
+
+function scrollTo(index:number) {
+  const node = index < 0 ? reader.value : reader.value?.querySelectorAll("section")[index];
+  node?.scrollIntoView({
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    block: "start"
+  });
+  if(index>=0) (node as HTMLElement | undefined)?.focus({preventScroll:true});
+}
+
+function measure() {
+  if (frame) return;
+  frame = window.requestAnimationFrame(() => {
+    frame = 0;
+    const el = reader.value;
+    if (!el) return;
+    const top = container instanceof HTMLElement ? container.getBoundingClientRect().top : 0;
+    const bottom = container instanceof HTMLElement ? container.getBoundingClientRect().bottom : window.innerHeight;
+    const sections = el.querySelectorAll('section');
+    let index = 0;
+    sections.forEach((entry, position) => { if (entry.getBoundingClientRect().top < top + 140) index = position; });
+    const rect = el.getBoundingClientRect();
+    const remaining = Math.max(0,rect.bottom-bottom);
+    active.value = remaining < 5 ? sections.length - 1 : index;
+    progress.value = Math.min(1,Math.max(0,1 - remaining/Math.max(1,rect.height-(bottom-top))));
+  });
+}
+onMounted(() => {
+  container = reader.value?.closest<HTMLElement>(".shell-content") || window;
+  container.addEventListener("scroll",measure,{passive:true});
+  window.addEventListener("resize",measure);
+  measure();
+});
+watch(() => props.documentType, async () => {
+  await nextTick();
+  if (container instanceof HTMLElement) container.scrollTop = 0;
+  else window.scrollTo(0,0);
+  measure();
+});
+onUnmounted(() => {
+  container?.removeEventListener("scroll",measure);
+  window.removeEventListener("resize",measure);
+  if(frame) window.cancelAnimationFrame(frame);
+});
 const { t, locale } = useLocale();
 
 const resolvedDocumentType = computed<LegalDocumentType>(() =>
@@ -34,67 +92,82 @@ const documentIcon = computed(() => {
 </script>
 
 <template>
-  <div class="legal-page">
-    <button class="back-button" type="button" @click="router.back()">
-      <ArrowLeft :size="16" />
-      {{ t("common.back") }}
-    </button>
-
-    <header class="legal-header">
-      <div class="legal-icon"><component :is="documentIcon" :size="24" /></div>
-      <p class="legal-eyebrow">{{ document.eyebrow }}</p>
-      <h1 class="legal-title">{{ document.title }}</h1>
-      <p class="legal-summary">{{ document.summary }}</p>
-    </header>
-
-    <div class="open-source-notice" role="note">
-      {{ t("legal.openSourceNotice", { license: legalConfig.license }) }}
+  <div ref="reader" class="ln-page legal-page" :class="{'public-page': !mobile && route.matched.length===1}">
+    <div class="reader-nav ln-row">
+      <button type="button" class="ln-link" @click="back"><ArrowLeft :size="16"/>{{t('common.back')}}</button>
+      <nav class="ln-row" :aria-label="t('legal.navigation')">
+        <RouterLink v-for="kind in types" :key="kind" class="ln-link" replace
+          :to="{name:mobile?'mobile-legal':'legal-document',params:{documentType:kind},query:mobile?route.query:{}}">
+          {{t('legal.'+kind)}}
+        </RouterLink>
+      </nav>
     </div>
-
-    <p v-if="locale !== 'zh-CN'" class="legal-lang-notice">{{ t("legal.chineseOnly") }}</p>
-
-    <article class="legal-document">
-      <section
-        v-for="section in document.sections"
-        :key="section.title"
-        class="legal-section"
-        :class="{ 'legal-section--important': section.important }"
-      >
-        <h2 class="legal-section-title">{{ section.title }}</h2>
-        <p v-for="paragraph in section.paragraphs" :key="paragraph" class="legal-paragraph">
-          {{ paragraph }}
-        </p>
-      </section>
-    </article>
-
-    <nav class="legal-navigation" :aria-label="t('legal.navigation')">
-      <RouterLink :to="{ name: 'legal-document', params: { documentType: 'privacy' } }">{{ t("legal.privacy") }}</RouterLink>
-      <RouterLink :to="{ name: 'legal-document', params: { documentType: 'terms' } }">{{ t("legal.terms") }}</RouterLink>
-      <RouterLink :to="{ name: 'legal-document', params: { documentType: 'disclaimer' } }">{{ t("legal.disclaimer") }}</RouterLink>
-    </nav>
+    <div class="reader-layout">
+      <aside class="ln-panel">
+        <div class="ln-head"><h2 class="ln-title">{{t("info.toc")}}</h2>
+          <div class="track" aria-hidden="true"><i :style="{transform:`scaleX(${progress})`}"/></div>
+        </div>
+        <nav>
+          <button v-for="(section,index) in document.sections" :key="section.title"
+            :aria-current="index===active?'location':undefined" @click="scrollTo(index)">
+            {{section.title}}
+          </button>
+        </nav>
+      </aside>
+      <article class="ln-panel">
+        <header class="ln-figure">
+          <div class="ln-side-kicker"><component :is="documentIcon" :size="17"/>{{document.eyebrow}}</div>
+          <h1>{{document.title}}</h1>
+          <p>{{document.summary}}</p>
+        </header>
+        <div class="chapter">
+          <p class="notice ln-inset" role="note">{{t("legal.openSourceNotice",{license:legalConfig.license})}}</p>
+          <p v-if="locale!=='zh-CN'" class="ln-sub">{{t("legal.chineseOnly")}}</p>
+          <section v-for="(section,index) in document.sections" :key="section.title" tabindex="-1" :aria-labelledby="'chapter-'+index">
+            <h2 :id="'chapter-'+index" :class="{important:section.important}">{{section.title}}</h2>
+            <p v-for="paragraph in section.paragraphs" :key="paragraph">{{paragraph}}</p>
+          </section>
+          <button class="ln-link" @click="scrollTo(-1)"><ArrowUp :size="15"/>{{t("info.start")}}</button>
+        </div>
+      </article>
+    </div>
   </div>
 </template>
-
 <style scoped>
-.legal-page { max-width: 840px; margin: 0 auto; padding: 28px 32px 48px; }
-.back-button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--color-text-secondary); cursor: pointer; padding: 6px 0; font-size: var(--text-sm); }
-.back-button:hover { color: var(--color-brand-primary); }
-.legal-header { margin: 20px 0 24px; }
-.legal-icon { display: inline-flex; padding: 10px; color: var(--color-brand-primary); background: var(--color-brand-primary-light); border-radius: var(--radius-lg); }
-.legal-eyebrow { margin: 16px 0 0; color: var(--color-brand-primary); font-size: var(--text-xs); font-weight: var(--weight-semibold); letter-spacing: .08em; }
-.legal-title { margin: 8px 0 0; color: var(--color-text-primary); font-size: var(--text-2xl); }
-.legal-summary { margin: 10px 0 0; color: var(--color-text-secondary); line-height: 1.7; }
-.legal-lang-notice { margin: 0 0 12px; color: var(--color-text-tertiary); font-size: var(--text-xs); }
-.open-source-notice { margin-bottom: 16px; padding: 14px 16px; color: var(--color-text-secondary); background: var(--color-surface-inset); border: 1px solid var(--color-border); border-radius: var(--radius-md); line-height: 1.65; }
-.open-source-notice strong { color: var(--color-text-primary); }
-.legal-document { padding: 4px 26px; background: var(--color-surface-card); border: 1px solid var(--color-border); border-radius: var(--radius-xl); box-shadow: var(--shadow-card); }
-.legal-section { padding: 24px 0; border-bottom: 1px solid var(--color-border); }
-.legal-section:last-child { border-bottom: 0; }
-.legal-section--important { margin: 0 -12px; padding: 24px 12px; background: var(--color-surface-inset); }
-.legal-section-title { margin: 0; color: var(--color-text-primary); font-size: var(--text-lg); }
-.legal-paragraph { margin: 12px 0 0; color: var(--color-text-secondary); line-height: 1.8; }
-.legal-navigation { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 22px; }
-.legal-navigation a { color: var(--color-brand-primary); font-size: var(--text-sm); text-decoration: none; }
-.legal-navigation a:hover, .legal-navigation a.router-link-active { text-decoration: underline; }
-@media (max-width: 640px) { .legal-page { padding: 20px 16px 36px; } .legal-document { padding: 4px 18px; } }
+.public-page {padding:22px clamp(15px,5vw,64px) 40px;}
+.legal-page {scroll-margin-top:85px;}
+.reader-nav {justify-content:space-between;margin-bottom:17px;flex-wrap:wrap;}
+.reader-nav nav {flex-wrap:wrap;gap:5px;}
+.reader-nav .ln-link {min-height:35px;color:var(--color-text-secondary);padding-inline:10px;}
+.reader-nav a[aria-current] {color:var(--color-text-brand);background:var(--color-selected);}
+.reader-layout {display:grid;grid-template-columns:clamp(224px,25%,300px) minmax(0,1fr);align-items:start;gap:18px;}
+aside {position:sticky;top:18px;}
+.track {height:3px;margin-top:12px;border-radius:3px;background:var(--color-border);}
+.track i {display:block;height:100%;background:var(--color-brand-primary);border-radius:inherit;transform-origin:left center;}
+aside nav {display:grid;gap:2px;padding:10px;}
+aside button {padding:12px;font-size:var(--text-sm);cursor:pointer;background:none;border:0;border-radius:var(--radius-md);text-align:left;line-height:1.55;color:var(--color-text-secondary);}
+aside button:hover {background:var(--color-hover);}
+aside button[aria-current] {color:var(--color-text-brand);background:var(--color-selected);}
+article {overflow:hidden;}
+article header {padding:26px 31px;border-bottom:1px solid var(--color-border);}
+article header h1 {font-size:clamp(23px,2.2vw,29px);margin:8px 0;letter-spacing:-.035em;}
+article header p,.notice {font-size:var(--text-sm);color:var(--color-text-secondary);line-height:1.85;}
+.chapter {padding:24px 31px;}
+.notice {padding:14px 17px;}
+section {padding:24px 0;scroll-margin-top:28px;outline:none;}
+section+section {border-top:1px solid var(--color-border);}
+section h2 {font-size:var(--text-lg);font-weight:var(--weight-semibold);}
+section h2.important {border-left:3px solid var(--color-brand-primary);padding-left:10px;}
+section p {margin-top:12px;color:var(--color-text-secondary);line-height:1.95;overflow-wrap:anywhere;font-size:max(14px,var(--text-base));}
+@container workspace (max-width:750px) {
+ .reader-layout {display:block;}
+ aside {position:static;background:none;border:none;box-shadow:none;}
+ aside .ln-head {display:none;}
+ aside nav {display:flex;gap:2px;overflow:auto;margin:0 0 14px;padding:0;}
+ aside button {flex:none;background:var(--color-surface-card);padding:10px;}
+ article header,.chapter {padding:18px;}
+ .reader-nav {margin-bottom:12px;gap:4px;}
+ .reader-nav nav {gap:0;}.reader-nav .ln-link {padding-inline:5px;min-height:38px;}
+ section {scroll-margin-top:100px;}
+}
 </style>

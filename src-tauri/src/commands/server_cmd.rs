@@ -1015,6 +1015,7 @@ pub async fn forget_device(
 pub async fn get_transfers(state: State<'_, SharedState>) -> Result<String, String> {
     let s = state.lock().await;
     let transfers = s.db.list_transfers().map_err(|e| e.to_string())?;
+    let dispatches = s.db.desktop_dispatches().map_err(|e| e.to_string())?;
 
     let mut transfer_list = Vec::new();
     for t in &transfers {
@@ -1028,6 +1029,7 @@ pub async fn get_transfers(state: State<'_, SharedState>) -> Result<String, Stri
                     "size": f.size,
                     "mimeType": f.mime_type.clone(),
                     "checksum": f.sha256.clone(),
+                    "savedPath": if t.direction=="receive" && t.status=="completed" {f.save_path.as_deref()} else {None},
                 })
             })
             .collect();
@@ -1064,6 +1066,8 @@ pub async fn get_transfers(state: State<'_, SharedState>) -> Result<String, Stri
 
         transfer_list.push(serde_json::json!({
             "id": t.id.clone(),
+            "dispatchId": dispatches.get(&t.id).map(|(id, _)| id),
+            "dispatchAttempt": dispatches.get(&t.id).map(|(_, attempt)| attempt),
             "deviceId": source_device_id.clone(),
             "sourceDeviceId": source_device_id,
             "targetDeviceId": target_device_id,
@@ -1123,11 +1127,15 @@ pub async fn cancel_transfer(
     state: State<'_, SharedState>,
     transfer_id: String,
 ) -> Result<CommandResult, String> {
+    let _upload = crate::server::lock_upload(state.inner(), &transfer_id).await;
     // Gather info needed for cleanup before updating status.
     let (receive_folder, files, direction) = {
         let s = state.lock().await;
         let transfer = s.db.get_transfer(&transfer_id).map_err(|e| e.to_string())?;
         match transfer {
+            Some(t) if t.status == "completed" || t.status == "cancelled" => {
+                return Err("Transfer already finished".to_string());
+            }
             Some(t) => {
                 let files =
                     s.db.get_transfer_files(&transfer_id)

@@ -19,6 +19,19 @@ import { useLocale } from "@/i18n";
 import { APP_NAME } from "@/config/brand";
 import { needsConnectionQrRefresh } from "@/utils/connectionQr";
 
+export interface ToastOptions {
+  /** Replace previous feedback for the same device or transfer. */
+  key?: string;
+  action?: { label: string; run: () => void };
+  duration?: number;
+}
+export interface Toast extends ToastOptions {
+  id: number;
+  kind: ToastKind;
+  title: string;
+  description?: string;
+}
+
 interface RefreshConnectionDataOptions {
   /** Keep existing connection details visible during background reconciliation. */
   silent?: boolean;
@@ -47,12 +60,6 @@ export const useAppStore = defineStore("app", () => {
   const connectionLost = ref(false);
 
   // Toast notifications (rendered by ToastHost)
-  interface Toast {
-    id: number;
-    kind: ToastKind;
-    title: string;
-    description?: string;
-  }
   const toasts = ref<Toast[]>([]);
   let toastId = 0;
 
@@ -272,12 +279,12 @@ export const useAppStore = defineStore("app", () => {
 
     wsClient.on("reconnect_failed", () => {
       connectionLost.value = true;
-      pushToast("error", t("app.connectLost"), t("app.connectLostDescription"));
+      pushToast("error", t("app.connectLost"), t("app.connectLostDescription"), { key: "socket" });
     });
     wsClient.on("connected", () => {
       if (connectionLost.value) {
         connectionLost.value = false;
-        pushToast("success", t("app.reconnected"), t("app.reconnectedDescription"));
+        pushToast("success", t("app.reconnected"), t("app.reconnectedDescription"), { key: "socket" });
       }
     });
   }
@@ -325,9 +332,24 @@ export const useAppStore = defineStore("app", () => {
    * Show a toast notification. Auto-dismiss timing lives in ToastHost so the
    * duration can vary per severity (audit-3): errors stay until dismissed.
    */
-  function pushToast(kind: ToastKind, title: string, description?: string) {
-    const id = ++toastId;
-    toasts.value.push({ id, kind, title, description });
+  function pushToast(kind: ToastKind, title: string, description?: string, options: ToastOptions = {}) {
+    const previous = toasts.value.find(item => item.key === options.key && item.title === title &&
+      item.description === description && item.kind === kind && item.action?.label === options.action?.label);
+    if (previous) {
+      // Keep the original deadline even if multiple sockets repeat the event.
+      previous.action = options.action;
+      return;
+    }
+    if (options.key) dismissNotice(options.key);
+    const next = { id: ++toastId, kind, title, description, ...options };
+    // A busy connection must not turn backlogged successes into a wall of notifications.
+    const sticky = toasts.value.filter(t => (t.duration ?? (t.kind === "error" ? 0 : 1)) === 0);
+    const transient = toasts.value.filter(t => !sticky.includes(t));
+    toasts.value = [...sticky.slice(-3), ...transient.slice(-1), next];
+  }
+
+  function dismissNotice(key: string) {
+    toasts.value = toasts.value.filter(item => item.key !== key);
   }
 
   /**
@@ -379,6 +401,7 @@ export const useAppStore = defineStore("app", () => {
     refreshPairingPinCode,
     pushToast,
     dismissToast,
+    dismissNotice,
     openDeviceSheet,
     closeDeviceSheet,
   };

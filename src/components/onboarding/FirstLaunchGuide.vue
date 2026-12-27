@@ -1,99 +1,100 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, shallowRef } from "vue";
-import { Check, Monitor, QrCode, Send, X } from "lucide-vue-next";
-import { useLocale } from "@/i18n";
+import { computed, ref, watch } from "vue";
+import { Check, ChevronRight, QrCode, X } from "lucide-vue-next";
+import { useRoute, useRouter } from "vue-router";
 import { readAndMigrateLocalStorageValue } from "@/utils/storage";
-import AppDialog from "@/components/ui/AppDialog.vue";
+import { useAppStore } from "@/stores/app";
+import { useDevicesStore } from "@/stores/devices";
+import { useTransfersStore } from "@/stores/transfers";
+import { useLocale } from "@/i18n";
+import AppButton from "@/components/ui/AppButton.vue";
 
-const STORAGE_KEY = "lannook.first-launch-guide.v1";
-const LEGACY_STORAGE_KEYS = ["lynqo.first-launch-guide.v1"] as const;
-/** Window event used by the Help page to re-open this guide (audit-24). */
-const REOPEN_GUIDE_EVENT = "lannook:reopen-guide";
-const { locale, setLocale, t } = useLocale();
-const visible = shallowRef(readDismissed() === false);
-
-function readDismissed(): boolean {
-  try {
-    return readAndMigrateLocalStorageValue(STORAGE_KEY, LEGACY_STORAGE_KEYS) === "done";
-  } catch {
-    return false;
-  }
+const emit=defineEmits<{ connect: []; select: [] }>();
+const app=useAppStore();
+const devices=useDevicesStore();
+const transfers=useTransfersStore();
+const router=useRouter();
+const route=useRoute();
+const {t}=useLocale();
+const KEY="lannook.first-launch-guide.v1";
+function firstVisit(){
+  try {return readAndMigrateLocalStorageValue(KEY,["lynqo.first-launch-guide.v1"])!=="done";}
+  catch {return true;}
 }
-
-function dismiss() {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, "done");
-  } catch {
-    // The guide can still be dismissed for the current session.
-  }
-  visible.value = false;
+const open=ref(firstVisit());
+const visible=computed(()=>open.value || route.query.guide==="1");
+const paired=computed(()=>devices.onlineDevices.find(d=>d.approved));
+const stage=computed(()=>!app.serverRunning ? 0 : paired.value ? 3 : devices.currentPendingApproval ? 2 : 1);
+const labels=computed(()=>[t("setup.wifi"),t("setup.pair"),t("setup.ok"),t("setup.send")]);
+const copy=computed(()=>{
+  if(stage.value===0) return t("setup.start");
+  if(stage.value===1) return t("flight.newHint");
+  if(stage.value===2) return t("setup.verify");
+  if(transfers.pendingFiles.length) return t("setup.queue");
+  if(!devices.selectedDevice) return t("setup.choose");
+  return t("setup.ready",{name:devices.selectedDevice.name});
+});
+function dismiss(){
+  open.value=false;
+  try {localStorage.setItem(KEY,"done");} catch { /* In memory until closed. */ }
+  if(route.query.guide) void router.replace({name:"home"});
 }
-
-function handleReopen() {
-  visible.value = true;
+function act(){
+  if(stage.value===0) void app.startServer();
+  else if(stage.value===1) emit("connect");
+  else if(stage.value===2) void router.push({name:"devices"});
+  else if(transfers.pendingFiles.length) dismiss();
+  else emit("select");
 }
-
-onMounted(() => window.addEventListener(REOPEN_GUIDE_EVENT, handleReopen));
-onUnmounted(() => window.removeEventListener(REOPEN_GUIDE_EVENT, handleReopen));
-
-function toggleLocale() {
-  setLocale(locale.value === "zh-CN" ? "en-US" : "zh-CN");
-}
-
-const steps = computed(() => [
-  { number: "1", icon: Monitor, title: t("onboarding.step1Title"), text: t("onboarding.step1Text") },
-  { number: "2", icon: QrCode, title: t("onboarding.step2Title"), text: t("onboarding.step2Text") },
-  { number: "3", icon: Check, title: t("onboarding.step3Title"), text: t("onboarding.step3Text") },
-  { number: "4", icon: Send, title: t("onboarding.step4Title"), text: t("onboarding.step4Text") },
-]);
+watch(()=>transfers.transfers.filter(task=>task.status==="completed").length,(done,before)=>{
+  if(visible.value && done>before && !route.query.guide) dismiss();
+});
 </script>
 
 <template>
-  <AppDialog :open="visible" size="md" labelled-by="guide-title" @close="dismiss">
-    <div class="guide-body">
-      <button class="guide-close" type="button" :aria-label="t('onboarding.close')" @click="dismiss">
-        <X :size="18" />
-      </button>
-      <button class="guide-language" type="button" @click="toggleLocale">
-        {{ locale === "zh-CN" ? t("language.en") : t("language.zh") }}
-      </button>
-      <p class="guide-eyebrow">{{ t("onboarding.eyebrow") }}</p>
-      <h1 id="guide-title" class="guide-title">{{ t("onboarding.title") }}</h1>
-      <p class="guide-intro">{{ t("onboarding.intro") }}</p>
-      <div class="guide-steps">
-        <article v-for="step in steps" :key="step.number" class="guide-step">
-          <div class="step-icon"><component :is="step.icon" :size="19" /></div>
-          <div class="step-content">
-            <span class="step-number">{{ step.number }}</span>
-            <div>
-              <h2>{{ step.title }}</h2>
-              <p>{{ step.text }}</p>
-            </div>
-          </div>
-        </article>
+  <Transition name="guide">
+    <section v-if="visible" class="start" aria-labelledby="start-title">
+      <div class="start-copy">
+        <h2 id="start-title">{{t('setup.first')}}</h2>
+        <ol>
+          <li v-for="(label,i) in labels" :key="i" :class="{ current:i===stage, passed:i<stage }"
+            :aria-current="i===stage?'step':undefined">
+            <ChevronRight v-if="i" :size="13" class="next" />
+            <span><Check v-if="i<stage" :size="12" :stroke-width="3"/><template v-else>{{i+1}}</template></span>
+            {{label}}
+          </li>
+        </ol>
+        <p role="status">{{copy}}</p>
       </div>
-      <button class="guide-primary" type="button" @click="dismiss">{{ t("onboarding.start") }}</button>
-      <button class="guide-secondary" type="button" @click="dismiss">{{ t("onboarding.skip") }}</button>
-    </div>
-  </AppDialog>
+      <AppButton size="sm" variant="secondary" @click="act"><QrCode v-if="stage===1" :size="15" />
+        {{stage===3 ? (transfers.pendingFiles.length ? t("setup.hide") : t("mobile.chooseFiles")) : stage===2 ? t("setup.manage") : labels[stage]}}
+      </AppButton>
+      <button type="button" class="close" :aria-label="t('onboarding.close')" @click="dismiss"><X :size="15"/></button>
+    </section>
+  </Transition>
 </template>
 
 <style scoped>
-.guide-body { position: relative; padding: 32px; }
-.guide-close { position: absolute; top: 16px; right: 16px; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%; color: var(--color-text-secondary); background: var(--color-surface-inset); cursor: pointer; }
-.guide-language { position: absolute; top: 16px; right: 56px; padding: 7px 9px; color: var(--color-text-brand); background: transparent; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--text-xs); cursor: pointer; }
-.guide-eyebrow { margin: 0 0 6px; color: var(--color-brand-primary); font-size: var(--text-xs); font-weight: var(--weight-semibold); letter-spacing: .08em; text-transform: uppercase; }
-.guide-title { margin: 0; font-size: var(--text-2xl); }
-.guide-intro { margin: 10px 0 24px; color: var(--color-text-secondary); line-height: 1.65; }
-.guide-steps { display: grid; gap: 12px; }
-.guide-step { display: flex; gap: 12px; padding: 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-inset); }
-.step-icon { display: grid; place-items: center; flex: 0 0 36px; height: 36px; color: var(--color-brand-primary); background: var(--color-brand-primary-light); border-radius: var(--radius-md); }
-.step-content { display: flex; gap: 9px; min-width: 0; }
-.step-number { color: var(--color-brand-primary); font-weight: var(--weight-semibold); }
-.step-content h2 { margin: 0; font-size: var(--text-sm); }
-.step-content p { margin: 4px 0 0; color: var(--color-text-secondary); font-size: var(--text-sm); line-height: 1.5; }
-.guide-primary, .guide-secondary { width: 100%; margin-top: 20px; padding: 10px 14px; border-radius: var(--radius-md); font-size: var(--text-sm); cursor: pointer; }
-.guide-primary { color: #fff; background: var(--color-brand-primary); border: 1px solid var(--color-brand-primary); }
-.guide-secondary { margin-top: 8px; color: var(--color-text-secondary); background: transparent; border: 0; }
-@media (max-width: 640px) { .guide-body { padding: 24px 18px; } }
+.start,.start-copy,ol,li,li>span,.close {display:flex;align-items:center;}
+.start {margin-bottom:16px;background:var(--color-surface-card);border:1px solid var(--color-border);
+  border-left:3px solid var(--color-brand-primary);border-radius:var(--radius-lg);padding:16px 17px 16px 20px;gap:14px;}
+.start-copy {flex-wrap:wrap;gap:9px 20px;flex:1;}
+h2 {font-size:var(--text-base);font-weight:var(--weight-semibold);margin:0;}
+ol {gap:9px;flex-wrap:wrap;list-style:none;margin:0;padding:0;}
+li {gap:6px;font-size:var(--text-xs);color:var(--color-text-secondary);}
+.next {color:var(--color-text-tertiary);}
+li>span {border-radius:50%;width:18px;height:18px;font-size:11px;justify-content:center;background:var(--color-surface-inset);}
+.current {color:var(--color-text-brand);font-weight:var(--weight-semibold);}
+.current>span {background:var(--color-brand-primary);color:white;}
+.passed>span {background:var(--color-state-success-soft);color:var(--color-state-success);}
+p {margin:0;flex-basis:100%;font-size:var(--text-sm);line-height:1.55;color:var(--color-text-secondary);}
+.close {cursor:pointer;background:transparent;justify-content:center;color:var(--color-text-secondary);height:28px;width:28px;
+  border:0;border-radius:var(--radius-md);}
+.close:hover {background:var(--color-hover);}
+@container desk (max-width:650px) {.start {flex-wrap:wrap;}.start-copy{flex-basis:100%;}}
+@media (prefers-reduced-motion:no-preference) {
+  .guide-leave-active{transition:opacity var(--transition-fast),transform var(--transition-fast);}
+  .guide-leave-to{opacity:0;transform:translateY(-5px);}
+  li>span {transition:background-color var(--transition-normal),color var(--transition-normal);}
+}
 </style>

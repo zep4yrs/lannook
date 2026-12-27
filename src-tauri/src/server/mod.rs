@@ -259,6 +259,9 @@ pub struct AppState {
     pub ws_connection_count: usize,
     /// Live speed/remaining values keyed by transfer id.
     pub transfer_telemetry: HashMap<String, TransferTelemetry>,
+    // Never keep the application mutex across I/O. Mutations of one upload
+    // share a short-lived lock; unrelated phones still upload concurrently.
+    upload_locks: HashMap<String, std::sync::Weak<Mutex<()>>>,
     /// Per-transfer moving-window speed trackers. Lives in AppState (not a
     /// process-global) so stalled transfers are dropped with the service and
     /// state stays inspectable.
@@ -322,6 +325,7 @@ impl AppState {
             connected_devices: HashMap::new(),
             ws_connection_count: 0,
             transfer_telemetry: HashMap::new(),
+            upload_locks: HashMap::new(),
             speed_trackers: HashMap::new(),
             mdns_guard: None,
             network_generation: 0,
@@ -350,6 +354,21 @@ impl AppState {
 }
 
 pub type SharedState = Arc<Mutex<AppState>>;
+
+pub(crate) async fn lock_upload(state: &SharedState, id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    let mutex = {
+        let mut s = state.lock().await;
+        if let Some(existing) = s.upload_locks.get(id).and_then(std::sync::Weak::upgrade) {
+            existing
+        } else {
+            s.upload_locks.retain(|_, lock| lock.strong_count() != 0);
+            let new = Arc::new(Mutex::new(()));
+            s.upload_locks.insert(id.to_owned(), Arc::downgrade(&new));
+            new
+        }
+    };
+    mutex.lock_owned().await
+}
 
 fn is_virtual_adapter(name: &str) -> bool {
     let normalized = name.to_ascii_lowercase();
@@ -491,6 +510,16 @@ pub fn get_selected_interface() -> Option<LanInterface> {
 
 /// Start the Axum server on 0.0.0.0:53317
 pub async fn start_server(state: SharedState, frontend_dir: String) -> Result<(), String> {
+    serve_on(state, frontend_dir, std::net::Ipv4Addr::UNSPECIFIED).await
+}
+
+/// Exercise the same HTTP routes without exposing a test listener to the LAN.
+#[doc(hidden)]
+pub async fn start_loopback(state: SharedState, frontend_dir: String) -> Result<(), String> {
+    serve_on(state, frontend_dir, std::net::Ipv4Addr::LOCALHOST).await
+}
+
+async fn serve_on(state: SharedState, frontend_dir: String, ip: std::net::Ipv4Addr) -> Result<(), String> {
     {
         let mut s = state.lock().await;
         if s.status == ServiceStatus::Running {
@@ -518,7 +547,7 @@ pub async fn start_server(state: SharedState, frontend_dir: String) -> Result<()
         s.port
     };
 
-    let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
+    let addr = std::net::SocketAddr::from((ip, port));
 
     // The desktop UI uses history-mode Vue routes (for example `/mobile`).
     // Serve the entry document for an unknown path so a phone opening the QR

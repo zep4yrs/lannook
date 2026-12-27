@@ -1,3 +1,4 @@
+import { DownloadMeter, type DownloadSample } from "@/utils/dispatch";
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import type { TransferTask } from "../types";
@@ -13,6 +14,7 @@ import {
 import type { SendTransferResult } from "@/services/tauri";
 import { wsClient } from "@/services/websocket";
 import { genId } from "@/utils/format";
+import { displayStatus, isActiveTask, retryableTask } from "@/utils/transferState";
 import { useLocale } from "@/i18n";
 import { useAppStore } from "@/stores/app";
 
@@ -28,6 +30,7 @@ export const useTransfersStore = defineStore("transfers", () => {
   const { t } = useLocale();
   const appStore = useAppStore();
   const transfers = ref<TransferTask[]>([]);
+  const meter = new DownloadMeter();
   // True until the first snapshot lands, so lists can render placeholders
   // instead of asserting "no data" before the fetch resolves.
   const hasLoaded = ref(false);
@@ -45,7 +48,7 @@ export const useTransfersStore = defineStore("transfers", () => {
 
   const activeTransfers = computed(() =>
     transfers.value.filter((t) =>
-      ["transferring", "verifying", "waiting", "requesting", "awaiting_acceptance", "accepted", "paused"].includes(t.status)
+      isActiveTask(t)
     )
   );
 
@@ -77,7 +80,13 @@ export const useTransfersStore = defineStore("transfers", () => {
     transfers.value = snapshot.map((transfer) => {
       const current = currentById.get(transfer.id);
       const liveVersion = liveUpdateVersions.get(transfer.id) ?? 0;
-      if (!current || liveVersion <= snapshotSequence) return transfer;
+      if (!current) return transfer;
+      // Downloads are streamed to the browser. Their live per-file counter can
+      // be ahead of the persisted snapshot until the last stream closes.
+      const streaming = current.status === "transferring" &&
+        (current.direction === "download_from_host" || current.relayStage === "downloading_to_target") &&
+        ["accepted","awaiting_acceptance","transferring"].includes(transfer.status);
+      if (liveVersion <= snapshotSequence && !streaming) return transfer;
 
       return {
         ...transfer,
@@ -92,9 +101,10 @@ export const useTransfersStore = defineStore("transfers", () => {
         relayStage: current.relayStage ?? transfer.relayStage,
         acceptedAt: current.acceptedAt ?? transfer.acceptedAt,
         pausedAt: current.pausedAt ?? transfer.pausedAt,
-        files: current.files,
+        files: liveVersion > snapshotSequence ? current.files : transfer.files,
       };
     });
+    meter.retain(transfers.value);
   }
 
   /**
@@ -107,7 +117,7 @@ export const useTransfersStore = defineStore("transfers", () => {
       try {
         const result = await getTransfers();
         if (requestId === latestFetchRequest) {
-          reconcileTransfers(result as TransferTask[], snapshotSequence);
+          reconcileTransfers((result as TransferTask[]).map(task => ({...task, status: displayStatus(task)})), snapshotSequence);
         }
       } catch (err) {
         console.error("[transfers] Failed to fetch transfers:", err);
@@ -136,7 +146,7 @@ export const useTransfersStore = defineStore("transfers", () => {
           t("app.cancelTransferFailed"),
           err instanceof Error ? err.message : undefined
         );
-        return;
+        return false;
       }
     }
     // Update local state
@@ -144,7 +154,9 @@ export const useTransfersStore = defineStore("transfers", () => {
     if (task) {
       task.status = "cancelled";
       task.speedBytesPerSecond = 0;
+      liveUpdateVersions.set(id, ++liveUpdateSequence);
     }
+    return true;
   }
 
   async function pauseTransfer(id: string) {
@@ -192,39 +204,29 @@ export const useTransfersStore = defineStore("transfers", () => {
     }
   }
 
-  /**
-   * Retry a failed (or cancelled, see audit-10) transfer. Calls backend
-   * resume_transfer to re-attempt; rolls the visible status back when the
-   * backend refuses so the row never lies about its state.
-   */
+  const retrying = new Set<string>();
   async function retryTransfer(id: string) {
-    const task = transfers.value.find((t) => t.id === id);
-    if (!task || (task.status !== "failed" && task.status !== "cancelled")) return;
-
-    const previousStatus = task.status;
-    task.status = "transferring";
-    task.error = undefined;
-    task.progress = 0;
-    task.transferredBytes = 0;
-    task.speedBytesPerSecond = 0;
-    task.remainingSeconds = undefined;
-    task.retryCount = (task.retryCount ?? 0) + 1;
-
-    if (isTauri()) {
-      try {
-        const result = await resumeTransferCmd(id);
-        if (!result.success) throw new Error(result.error ?? t("app.retryTransferFailed"));
-      } catch (err) {
-        console.error("[transfers] retry failed:", err);
-        task.status = previousStatus;
-        task.error = err instanceof Error ? err.message : String(err);
-        appStore.pushToast(
-          "error",
-          t("app.retryTransferFailed"),
-          err instanceof Error ? err.message : undefined
-        );
+    const task = transfers.value.find(t => t.id === id);
+    if (!task || !retryableTask(task) || retrying.has(id) || !isTauri()) return false;
+    retrying.add(id);
+    try {
+      const result = await resumeTransferCmd(id);
+      if (!result.success) throw new Error(result.error ?? t("app.retryTransferFailed"));
+      const current = transfers.value.find(t => t.id === id);
+      if (current && current.status === "failed") {
+        // Preserve the last acknowledged byte count and a newer socket state.
+        current.status = "transferring";
+        current.speedBytesPerSecond = 0;
+        current.remainingSeconds = undefined;
+        current.error = undefined;
+        current.retryCount = (current.retryCount ?? 0) + 1;
+        liveUpdateVersions.set(id, ++liveUpdateSequence);
       }
-    }
+      return true;
+    } catch (err) {
+      appStore.pushToast("error", t("app.retryTransferFailed"), err instanceof Error ? err.message : undefined);
+      return false;
+    } finally { retrying.delete(id); }
   }
 
   /**
@@ -426,20 +428,11 @@ export const useTransfersStore = defineStore("transfers", () => {
     });
 
     wsClient.on("transfer.download_progress", (msg) => {
-      const data = msg.payload as {
-        transferId: string;
-        progress: number;
-        transferredBytes: number;
-        speedBytesPerSecond: number;
-        remainingSeconds?: number;
-      };
-      applyLiveUpdate(data.transferId, {
-        status: "transferring",
-        progress: data.progress / 100,
-        transferredBytes: data.transferredBytes,
-        speedBytesPerSecond: data.speedBytesPerSecond,
-        ...(data.remainingSeconds !== undefined ? { remainingSeconds: data.remainingSeconds } : {}),
-      });
+      const data = msg.payload as DownloadSample;
+      const task = transfers.value.find(item => item.id === data.transferId);
+      if (!task) { queueTransferRefresh(); return; }
+      const next = meter.update(task, data);
+      if (next) applyLiveUpdate(data.transferId, next);
     });
 
     wsClient.on("transfer.relay_stage_changed", (msg) => {

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { X, Check, Smartphone, Laptop, Monitor, Tablet, Radar } from "lucide-vue-next";
+import { X, Check, Radar } from "lucide-vue-next";
+import { platformLabel } from "@/utils/format";
+import DeviceArt from "@/components/common/DeviceArt.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import { useDevicesStore } from "@/stores/devices";
 import { useAppStore } from "@/stores/app";
@@ -22,36 +24,14 @@ const { t } = useLocale();
 const devices = computed(() => devicesStore.devices);
 const selectedDeviceId = computed(() => devicesStore.selectedDeviceId);
 
-function getDeviceIcon(device: Device) {
-  switch (device.deviceType) {
-    case "phone":
-      return Smartphone;
-    case "laptop":
-      return Laptop;
-    case "desktop":
-      return Monitor;
-    case "tablet":
-      return Tablet;
-    default:
-      return Smartphone;
-  }
-}
-
 function getDeviceMeta(device: Device): string {
-  const platformMap: Record<string, string> = {
-    macos: "macOS",
-    ios: "iOS",
-    android: "Android",
-    windows: "Windows",
-    web: "Web",
-  };
-  const platform = platformMap[device.platform] || device.platform;
+  const platform = platformLabel(device.platform);
   const status = device.online ? t("device.online") : t("device.offline");
   return `${platform} · ${status}`;
 }
 
 function handleSelect(device: Device) {
-  if (!device.online) {
+  if (!device.online || !device.approved) {
     appStore.pushToast("warning", t("device.offlineTitle"), t("device.offlineSendDescription", { name: device.name }));
     return;
   }
@@ -86,11 +66,11 @@ function handleSelect(device: Device) {
             :key="device.id"
             class="device-item"
             :class="{ selected: device.id === selectedDeviceId, offline: !device.online }"
-            :disabled="!device.online"
+            :disabled="!device.online || !device.approved"
             @click="handleSelect(device)"
           >
             <div class="device-icon">
-              <component :is="getDeviceIcon(device)" :size="18" />
+              <DeviceArt :type="device.deviceType" :platform="device.platform" :offline="!device.online" />
             </div>
             <div class="device-info">
               <span class="device-name">{{ device.name }}</span>
@@ -284,4 +264,6 @@ function handleSelect(device: Device) {
     transform: translateY(0);
   }
 }
+.device-icon .device-art { width:38px; height:38px; }
+.device-item .device-icon {background:transparent;}
 </style>

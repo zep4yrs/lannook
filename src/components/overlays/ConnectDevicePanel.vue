@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from "vue";
-import { Check, ChevronDown, Copy, LoaderCircle, RefreshCw, Wifi, X } from "lucide-vue-next";
+import { computed, onUnmounted, shallowRef, watch } from "vue";
+import { Check, ChevronDown, Copy, LoaderCircle, RefreshCw, Wifi, X, ShieldCheck, Monitor, Radio, Link2, ArrowRight, SlidersHorizontal } from "lucide-vue-next";
+import { RouterLink } from "vue-router";
+import DeviceArt from "@/components/common/DeviceArt.vue";
+import { useDevicesStore } from "@/stores/devices";
 import { useAppStore } from "@/stores/app";
 import { useSettingsStore } from "@/stores/settings";
 import { useConnectionDiagnostics } from "@/composables/useConnectionDiagnostics";
@@ -8,7 +11,7 @@ import { useLocale } from "@/i18n";
 import { configureWindowsFirewall } from "@/services/tauri";
 import ConnectionDiagnosticsPanel from "./ConnectionDiagnosticsPanel.vue";
 import ConnectionAddressPicker from "./ConnectionAddressPicker.vue";
-import AppDialog from "@/components/ui/AppDialog.vue";
+import AppButton from "@/components/ui/AppButton.vue";
 import AppSwitch from "@/components/ui/AppSwitch.vue";
 
 const props = defineProps<{
@@ -21,6 +24,23 @@ const emit = defineEmits<{
 
 const appStore = useAppStore();
 const settingsStore = useSettingsStore();
+const devices = useDevicesStore();
+const alreadyHere = shallowRef(new Set<string>());
+const arrival = computed(() => devices.pendingApprovals[0] ??
+  devices.devices.find(d => d.online && d.approved && !alreadyHere.value.has(d.id)));
+const displayAddress = computed(() => joinAddress.value.replace(/^http:\/\//, ""));
+function revealDetails(event: Event) {
+  const group = event.target as HTMLDetailsElement;
+  if (!group.open) return;
+  const panel = group.parentElement;
+  if (!panel) return;
+  for (const other of panel.querySelectorAll<HTMLDetailsElement>("details.conn-more")) {
+    if (other !== group) other.open = false;
+  }
+  const below = group.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom + 14;
+  if (below > 0) panel.scrollBy({top:Math.min(below,group.offsetTop-10-panel.scrollTop),
+    behavior:matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+}
 const { t } = useLocale();
 const {
   diagnostics,
@@ -50,12 +70,24 @@ const mdnsUrl = computed(() => {
   return `http://${info.localDomain}:${info.port}/mobile?token=${encodeURIComponent(info.token)}`;
 });
 
-const receiveFolder = computed(() => appStore.connectionInfo?.receiveFolder || null);
+const receiveFolder = computed(() => settingsStore.receiveFolder || appStore.connectionInfo?.receiveFolder || null);
+const refreshingPin = shallowRef(false);
+const joinAddress = computed(() => completeLanUrl.value?.split("?")[0] || "");
+const qrImage = computed(() => {
+  const svg = appStore.qrCode?.svg;
+  return svg && appStore.serverRunning ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` : "";
+});
+let clearFeedback = 0;
+onUnmounted(() => clearTimeout(clearFeedback));
 
 const pairingPin = computed(() => appStore.connectionInfo?.pin || null);
 
 async function refreshPin() {
-  await appStore.refreshPairingPinCode();
+  if (refreshingPin.value) return;
+  refreshingPin.value = true;
+  try {
+    if (!await appStore.refreshPairingPinCode()) appStore.pushToast("error", t("link.pinFail"));
+  } finally { refreshingPin.value = false; }
 }
 
 async function refreshPanelData() {
@@ -77,6 +109,8 @@ watch(
   () => props.visible,
   (visible, _previous, onCleanup) => {
     if (!visible) return;
+    alreadyHere.value = new Set(devices.devices.filter(d => d.online && d.approved).map(d => d.id));
+    copiedField.value = null;
     void refreshPanelData();
     const timer = window.setInterval(async () => {
       const previousIp = appStore.selectedConnectionIp;
@@ -86,21 +120,19 @@ watch(
       }
     }, 3000);
     onCleanup(() => window.clearInterval(timer));
-  }
+  }, {immediate:true}
 );
 
 async function toggleRequireConfirm(value: boolean) {
   if (settingPending.value) return;
   settingPending.value = true;
-  const saved = await settingsStore.setRequireApproval(value);
-  settingPending.value = false;
-  if (!saved) {
-    appStore.pushToast(
-      "error",
-      t("connect.settingSaveFailed"),
-      t("connect.settingSaveFailedDescription")
-    );
-  }
+  try { await settingsStore.setRequireApproval(value); }
+  finally { settingPending.value = false; }
+}
+
+async function start() {
+  await appStore.startServer();
+  if (appStore.serverRunning) await refreshPanelData();
 }
 
 async function copyToClipboard(text: string | null, field: string) {
@@ -114,12 +146,14 @@ async function copyToClipboard(text: string | null, field: string) {
       textarea.style.position = "fixed";
       textarea.style.opacity = "0";
       document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textarea);
+      try {
+        textarea.select();
+        if (!document.execCommand("copy")) throw new Error(t("connect.copyFailed"));
+      } finally { textarea.remove(); }
     }
     copiedField.value = field;
-    window.setTimeout(() => {
+    clearTimeout(clearFeedback);
+    clearFeedback = window.setTimeout(() => {
       if (copiedField.value === field) copiedField.value = null;
     }, 2000);
   } catch (error) {
@@ -168,15 +202,13 @@ async function configureFirewall() {
 </script>
 
 <template>
-  <AppDialog
-    :open="visible"
-    variant="sheet-right"
-    labelled-by="connect-title"
-    @close="emit('close')"
-  >
-    <div class="panel-inner">
+  <Transition name="connection-pop">
+    <section v-if="visible" id="connection-options" class="panel-inner" aria-labelledby="connect-title">
       <div class="panel-header">
         <span id="connect-title" class="panel-title">{{ t("connect.title") }}</span>
+        <span class="current-network" v-if="appStore.serverRunning && appStore.networkName">
+          <Wifi :size="14"/><span :title="appStore.networkName">{{appStore.networkName}}</span>
+        </span>
         <button class="close-btn" :aria-label="t('connect.close')" @click="emit('close')">
           <X :size="16" />
         </button>
@@ -187,15 +219,22 @@ async function configureFirewall() {
       </p>
 
       <!-- ── ① Primary path: scan + pairing code ── -->
-      <section class="conn-section">
-        <h3 class="conn-section__label">{{ t("connect.sectionScan") }}</h3>
+      <div class="stopped" v-if="!appStore.serverRunning">
+        <Wifi :size="24"/><p>{{t("link.noService")}}</p>
+        <AppButton @click="start">{{t("app.startService")}}</AppButton>
+      </div>
+      <section class="conn-section" v-else>
+        <Transition name="joined">
+          <RouterLink v-if="arrival" :key="arrival.id + String(arrival.approved)" class="arrival" @click="emit('close')"
+            :to="{name:'devices', query:{device:arrival.id}}">
+            <DeviceArt :type="arrival.deviceType" :platform="arrival.platform"/>
+            <span>{{arrival.name}}<small>{{t(arrival.approved?'join.ready':'join.new')}}</small></span>
+            <strong>{{t(arrival.approved?'join.next':'join.check')}}<ArrowRight :size="14"/></strong>
+          </RouterLink>
+        </Transition>
         <div class="qr-card">
           <div class="qr-code">
-            <div
-              v-if="appStore.serverRunning && appStore.qrCode?.svg"
-              v-html="appStore.qrCode.svg"
-              class="qr-svg"
-            />
+            <img v-if="qrImage" :src="qrImage" class="qr-svg" :alt="t('connect.sectionScan')" />
             <div v-else class="qr-empty">
               <LoaderCircle v-if="appStore.connectionInfoLoading" :size="22" class="spin" />
               <span v-else>
@@ -203,32 +242,52 @@ async function configureFirewall() {
               </span>
             </div>
           </div>
-          <p class="qr-hint">{{ t("connect.qrHint") }}</p>
+          <div class="qr-ways">
+            <div class="pair-art" aria-hidden="true">
+              <DeviceArt type="desktop" />
+              <span><i/><i/><i/></span>
+              <DeviceArt type="phone" platform="ios"/>
+            </div>
+            <h3>{{ t("join.scan") }}</h3>
+            <p>{{ t("join.scanHelp") }}</p>
+          </div>
         </div>
 
-        <div v-if="pairingPin" class="pin-card">
-          <div class="pin-info">
-            <span class="pin-label">{{ t("connect.pairingPin") }}</span>
-            <small class="pin-hint">{{ t("connect.pairingPinHint") }}</small>
+        <div class="computer-method">
+          <div class="method-label">
+            <h3><Monitor :size="16" />{{t("join.browser")}}</h3>
+            <button type="button" class="link-copy" :title="t('join.copyHint')" :disabled="!completeLanUrl" @click="copyToClipboard(completeLanUrl,'lan')">
+              <Check v-if="copiedField === 'lan'" :size="14" /><Link2 v-else :size="15" />
+              {{t(copiedField === 'lan'?'link.copied':'join.copyLink')}}
+            </button>
           </div>
-          <div class="pin-controls">
-            <span class="pin-value">{{ pairingPin }}</span>
-            <button
-              class="pin-refresh"
-              :aria-label="t('connect.pairingPinRefresh')"
-              :title="t('connect.pairingPinRefresh')"
-              @click="refreshPin"
-            >
-              <RefreshCw :size="13" />
+          <p>{{ t("join.pinHint") }}</p>
+          <button class="join-url" type="button" :title="joinAddress" :aria-label="t('link.address')+' '+joinAddress"
+            @click="copyToClipboard(joinAddress, 'bare')" :disabled="!joinAddress">
+            <span>{{ displayAddress || t('connect.unavailable') }}</span>
+            <span class="copied" v-if="copiedField==='bare'"><Check :size="14"/>{{t("link.copied")}}</span>
+            <Copy v-else :size="14"/>
+          </button>
+          <div class="pin-row">
+            <div class="pin-info">
+              <strong>{{t("connect.pairingPin")}}</strong>
+              <small>{{t(pairingPin?'join.lifetime':'link.renew')}}</small>
+            </div>
+            <output class="pin-value" v-if="pairingPin" :aria-label="pairingPin" :key="pairingPin">
+              <span v-for="(digit, i) in pairingPin" :key="i" :style="{'--delay':i*28+'ms'}">{{digit}}</span>
+            </output>
+            <button class="pin-refresh" type="button" :aria-label="t('connect.pairingPinRefresh')" :title="t('connect.pairingPinRefresh')"
+              :disabled="refreshingPin" @click="refreshPin">
+              <span v-if="!pairingPin">{{t("link.noPin")}}</span><RefreshCw :class="{spin:refreshingPin}" :size="15"/>
             </button>
           </div>
         </div>
       </section>
 
       <!-- ── ② Secondary paths: collapsed ── -->
-      <details class="conn-more">
+      <details class="conn-more" @toggle="revealDetails">
         <summary class="conn-summary">
-          {{ t("connect.sectionOther") }}
+          <Wifi :size="16" aria-hidden="true"/>{{ t("join.network") }}
           <ChevronDown :size="14" class="conn-summary__chevron" aria-hidden="true" />
         </summary>
         <div class="conn-more__body">
@@ -271,15 +330,16 @@ async function configureFirewall() {
             </div>
           </div>
 
+          <p class="note"><ShieldCheck :size="13"/> {{t("link.safe")}}</p>
           <p class="note">{{ t("connect.browserPrivateNetworkWarning") }}</p>
           <p class="note">{{ t("connect.addToHome") }}</p>
         </div>
       </details>
 
       <!-- ── ③ Settings: collapsed ── -->
-      <details class="conn-more">
+      <details class="conn-more" @toggle="revealDetails">
         <summary class="conn-summary">
-          {{ t("connect.sectionSettings") }}
+          <SlidersHorizontal :size="16" aria-hidden="true"/>{{ t("connect.sectionSettings") }}
           <ChevronDown :size="14" class="conn-summary__chevron" aria-hidden="true" />
         </summary>
         <div class="conn-more__body">
@@ -303,9 +363,9 @@ async function configureFirewall() {
       </details>
 
       <!-- ── ④ Diagnostics: collapsed ── -->
-      <details class="conn-more">
+      <details class="conn-more" @toggle="revealDetails">
         <summary class="conn-summary">
-          <Wifi :size="14" aria-hidden="true" />
+          <Radio :size="16" aria-hidden="true" />
           {{ t("connect.sectionDiag") }}
           <ChevronDown :size="14" class="conn-summary__chevron" aria-hidden="true" />
         </summary>
@@ -324,15 +384,37 @@ async function configureFirewall() {
           </div>
         </div>
       </details>
-    </div>
-  </AppDialog>
+    </section>
+  </Transition>
 </template>
 
 <style scoped>
-.panel-inner { display: flex; flex-direction: column; gap: 12px; }
+.panel-inner {
+  position: absolute; top: calc(100% + 7px); right: clamp(12px, 2.4vw, 32px);
+  display: flex; flex-direction: column; gap: 0;
+  width: min(400px, calc(100vw - 24px));
+  max-height: calc(100dvh - var(--topbar-height) - 20px);
+  padding: 15px 18px 9px; box-sizing: border-box; overflow: auto;
+  border-radius: var(--radius-lg); background: var(--color-surface-card);
+  border: 1px solid var(--color-border); box-shadow: var(--shadow-lg);
+  overscroll-behavior: contain; transform-origin: 62% top;
+  -webkit-app-region: no-drag; scrollbar-width: thin;
+}
+.panel-inner > * { flex-shrink: 0; }
+.link-copy,.stopped {display:flex; align-items:center; justify-content:center; gap:9px;flex-wrap:wrap;}
+.stopped {padding:24px 12px; flex-direction:column; font-size:var(--text-sm);}
+.link-copy {cursor:pointer; gap:4px; border:0; padding:3px 1px; color:var(--color-text-brand); background:none; font-size:var(--text-xs);font-weight:var(--weight-medium);}
+.link-copy:hover {color:var(--color-brand-primary);}
+.link-copy:disabled {opacity:.5;cursor:default;}
+@media (prefers-reduced-motion:no-preference) {
+  .connection-pop-enter-active {transition: transform 185ms cubic-bezier(.18,.8,.27,1), opacity 145ms ease-out;}
+  .connection-pop-leave-active {transition: transform 135ms ease-in, opacity 115ms ease-in;pointer-events:none;}
+  .connection-pop-enter-from,.connection-pop-leave-to {transform:translateY(-6px) scale(.987);opacity:0;}
+}
+@media(max-width:400px) {.panel-inner{padding-inline:13px}.pin-card {flex-wrap:wrap;}}
 
-.panel-header { display: flex; align-items: center; justify-content: space-between; }
-.panel-title { color: var(--color-text-primary); font-size: var(--text-md); font-weight: var(--weight-semibold); }
+.panel-header { display: flex; align-items: center; gap:12px; margin-bottom:12px; }
+.panel-title { margin-right:auto; flex:none; color: var(--color-text-primary); font-size: var(--text-md); font-weight: var(--weight-semibold); }
 
 .close-btn, .copy-btn, .pin-refresh {
   display: inline-flex;
@@ -352,103 +434,88 @@ async function configureFirewall() {
 
 .panel-error { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--color-state-error-soft); color: var(--color-state-error); font-size: var(--text-xs); }
 
-/* ── Section scaffolding ── */
-.conn-section__label,
-.conn-summary {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: 0.04em;
-}
-
-.conn-section { display: flex; flex-direction: column; gap: 10px; }
-
-.conn-more {
-  border-top: 1px solid var(--color-border);
-  padding-top: 10px;
-}
-.conn-summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 4px 0;
-  list-style: none;
-  cursor: pointer;
-  user-select: none;
-}
-.conn-summary::-webkit-details-marker { display: none; }
-.conn-summary:hover { color: var(--color-text-secondary); }
-.conn-summary__chevron { margin-left: auto; transition: transform var(--transition-fast); }
-.conn-more[open] .conn-summary__chevron { transform: rotate(180deg); }
-.conn-more__body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 8px;
-}
-
-/* ── ① QR + PIN ── */
+.current-network {display:flex; gap:5px; align-items:center; min-width:0; font-size:var(--text-xs); color:var(--color-text-secondary);}
+.current-network span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.current-network svg {flex:none;color:var(--color-accent-hover);}
+.close-btn {flex:none;margin-right:-5px;}
+.conn-section {display:flex;flex-direction:column;gap:14px; margin-bottom:14px;}
+.conn-section h3, .conn-section p {margin:0;}
+.conn-section h3 {display:flex;align-items:center;gap:7px;color:var(--color-text-primary);font-size:var(--text-base);font-weight:600;}
+.conn-section p {color:var(--color-text-secondary);font-size:var(--text-xs);line-height:1.55;}
 .qr-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 16px;
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-inset);
+  display:grid;grid-template-columns:160px minmax(0,1fr);gap:21px;padding:14px 17px 14px 14px;align-items:center;
+  border-radius:var(--radius-lg);isolation:isolate;position:relative;overflow:hidden;
+  background:linear-gradient(120deg,var(--color-brand-primary-soft) 25%,var(--color-accent-soft));
 }
-.qr-code {
-  display: grid;
-  place-items: center;
-  width: 172px;
-  height: 172px;
-  overflow: hidden;
-  border-radius: var(--radius-md);
-  background: #fff;
+.qr-card::before {content:"";position:absolute;inset:0;z-index:-1;
+  background:radial-gradient(circle,#268dff38 .7px,transparent 1px) 0 0/10px 10px;
+  mask-image:linear-gradient(154deg,#000,transparent 80%);}
+.qr-code {width:160px;height:160px;display:grid;place-items:center;border-radius:10px;background:white;box-shadow:0 4px 15px #144c9512;}
+.qr-svg {width:150px;height:150px;display:block;}
+.qr-empty {font-size:var(--text-xs);color:#54617a;text-align:center;padding:8px;}
+.qr-ways h3 {font-size:var(--text-md);margin:6px 0 5px;}
+.qr-ways p {color:color-mix(in srgb,var(--color-text-primary) 30%,var(--color-text-secondary));max-width:12em;}
+.pair-art,.pair-art span,.method-label,.join-url,.pin-row,.pin-value,.arrival,.arrival strong {display:flex;align-items:center;}
+.pair-art {gap:2px;height:44px;margin-left:-3px;}
+.pair-art .device-art:first-child {width:47px;}
+.pair-art .device-art:last-child {width:37px;}
+.pair-art span {gap:4px;color:var(--color-brand-primary);}
+.pair-art i {width:4px;height:4px;border-radius:50%;background:currentColor;}
+.pair-art i:nth-child(2) {animation-delay:.16s;}
+.pair-art i:nth-child(3) {animation-delay:.32s;}
+.method-label {justify-content:space-between;gap:5px;margin-bottom:5px;}
+.method-label h3 svg {color:var(--color-text-brand);flex:none;}
+.link-copy {padding:5px 8px;line-height:1.4;background:var(--color-brand-primary-soft);border-radius:6px;flex:none;}
+.join-url {width:100%;gap:9px;justify-content:space-between;min-height:35px;margin:7px 0 10px;padding:7px 11px;cursor:pointer;
+  background:var(--color-surface-page);color:var(--color-text-secondary);border:1px solid var(--color-border);border-radius:var(--radius-md);font-size:var(--text-xs);}
+.join-url>span:first-child {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--color-text-primary);font:var(--text-sm) var(--font-mono);}
+.join-url:hover {border-color:var(--color-border-strong);color:var(--color-text-brand);}
+.join-url .copied {display:flex;align-items:center;gap:4px;flex:none;}
+.pin-row {gap:7px;flex-wrap:wrap;}
+.pin-info {flex:1;min-width:108px;line-height:1.4;}
+.pin-info strong {font-size:var(--text-sm);font-weight:500;}
+.pin-info small {display:block;color:var(--color-text-secondary);font-size:11px;margin-top:3px;}
+.pin-value {gap:4px;font:600 20px var(--font-mono);color:var(--color-text-brand);font-variant-numeric:tabular-nums;}
+.pin-value span {background:var(--color-brand-primary-soft);border-radius:6px;display:grid;place-items:center;width:25px;height:34px;}
+.pin-value span:nth-child(4) {margin-left:5px;}
+.pin-refresh {padding:6px;gap:5px;border-radius:6px;min-height:32px;font-size:var(--text-xs);color:var(--color-text-secondary);}
+.pin-refresh:hover {background:var(--color-hover);color:var(--color-text-brand);}
+.conn-more {border-top:1px solid var(--color-border);}
+.conn-summary {display:flex;align-items:center;gap:9px;padding:11px 1px;min-height:42px;list-style:none;cursor:pointer;
+  color:var(--color-text-primary);font-size:var(--text-sm);font-weight:500;user-select:none;}
+.conn-summary::-webkit-details-marker {display:none;}
+.conn-summary svg {color:var(--color-text-secondary);}
+.conn-summary:hover,.conn-summary:hover svg {color:var(--color-text-brand);}
+.conn-summary__chevron {margin-left:auto;transition:transform var(--transition-fast);}
+.conn-more[open] .conn-summary__chevron {transform:rotate(180deg);}
+.conn-more__body {display:flex;flex-direction:column;gap:10px;padding:0 1px 14px;}
+.arrival {gap:8px;color:var(--color-text-primary);text-decoration:none;padding:7px 10px;background:var(--color-state-success-soft);border-radius:var(--radius-md);font-size:var(--text-sm);}
+.arrival .device-art {width:34px;height:34px;}
+.arrival span {flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.arrival small {display:block;color:var(--color-text-secondary);}
+.arrival strong {gap:4px;color:var(--color-text-brand);font-weight:500;}
+@media(prefers-reduced-motion:no-preference) {
+  .pair-art i {animation: travel 2.1s ease-in-out infinite;}
+  .pin-value span {animation: roll .25s ease-out var(--delay) both;}
+  .joined-enter-active,.conn-more[open]>.conn-more__body {animation: reveal .18s ease-out;}
+  .joined-leave-active {display:none;}
+  @keyframes travel {0%,60%,100%{transform:scale(.8);opacity:.38;}25%{transform:scale(1.35);opacity:1;}}
+  @keyframes roll {from{transform:translateY(-3px);opacity:.2;}}
+  @keyframes reveal {from{transform:translateY(-5px);opacity:0;}}
 }
-.qr-svg { width: 152px; height: 152px; display: grid; place-items: center; }
-.qr-svg :deep(svg) { width: 100%; height: 100%; }
-.qr-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  text-align: center;
+@media (max-height:650px) {
+  .panel-inner {padding-block:10px 6px;}
+  .panel-header {margin-bottom:8px;}
+  .conn-section {gap:10px;margin-bottom:10px;}
+  .qr-card {padding-block:9px;}
+  .conn-summary {min-height:37px;padding-block:8px;}
 }
-.qr-hint { margin: 0; color: var(--color-text-secondary); font-size: var(--text-xs); text-align: center; line-height: 1.5; }
-
-.pin-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-inset);
+@media (max-width:410px) {
+  .qr-card {grid-template-columns:138px minmax(0,1fr);gap:12px;padding:10px;}
+  .qr-code {width:138px;height:138px;}.qr-svg {width:130px;height:130px;}
+  .pair-art {transform:scale(.78);transform-origin:left center;}
+  .pin-info {flex-basis:100%;}
 }
-.pin-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.pin-label { color: var(--color-text-secondary); font-size: var(--text-xs); font-weight: var(--weight-semibold); }
-.pin-hint { color: var(--color-text-tertiary); font-size: var(--text-xs); line-height: 1.45; }
-.pin-controls { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
-.pin-value {
-  font-family: var(--font-mono);
-  font-size: 24px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  color: var(--color-brand-primary);
-}
-.pin-refresh {
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-}
-.pin-refresh:hover { background: var(--color-hover); color: var(--color-text-secondary); }
-.pin-refresh:active { background: var(--color-active); }
-
 /* ── ② Copy rows & notes ── */
 .copy-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .copy-row__label { flex: 0 0 auto; color: var(--color-text-secondary); font-size: var(--text-xs); }

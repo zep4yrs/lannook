@@ -3,11 +3,24 @@ import type { RouteRecordRaw } from "vue-router";
 import { translate } from "@/i18n";
 import { APP_NAME } from "@/config/brand";
 
+import { isTauri } from "@/services/tauri";
+
+const legalPage:RouteRecordRaw = {
+  path: "/legal/:documentType(privacy|terms|disclaimer)",
+  name: "legal-document",
+  component: () => import("../pages/LegalDocumentPage.vue"),
+  props: true,
+  meta: {titleKey: "legal.navigation"},
+};
+
 const routes: RouteRecordRaw[] = [
   {
     path: "/",
     component: () => import("../layouts/DesktopLayout.vue"),
     children: [
+      // Keep the native service and its event subscriptions mounted while
+      // reading policies, including when the user explicitly stopped it.
+      ...(isTauri() ? [legalPage] : []),
       {
         path: "",
         name: "home",
@@ -56,19 +69,14 @@ const routes: RouteRecordRaw[] = [
       },
     ],
   },
-  // audit-33: legal documents live outside the desktop shell so phones can
-  // read them from the mobile menu.
-  {
-    path: "/legal/:documentType(privacy|terms|disclaimer)",
-    name: "legal-document",
-    component: () => import("../pages/LegalDocumentPage.vue"),
-    props: true,
-    meta: { titleKey: "legal.navigation" },
-  },
+  // A direct policy link remains public. In-app links retain the mobile
+  // shell so reading a policy never releases a selected or uploading file.
+  ...(isTauri() ? [] : [legalPage]),
   {
     path: "/mobile",
     component: () => import("../layouts/MobileLayout.vue"),
     children: [
+      { ...legalPage, path: "legal/:documentType(privacy|terms|disclaimer)", name: "mobile-legal" },
       {
         path: "",
         name: "mobile-send",

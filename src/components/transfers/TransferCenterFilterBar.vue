@@ -41,48 +41,17 @@ const filters = computed<{ value: TransferCenterFilter; label: string }[]>(() =>
 </template>
 
 <style scoped>
-.filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.filter-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 34px;
-  padding: 0 12px;
-  color: var(--color-text-secondary);
-  background: var(--color-surface-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
-}
-
-.filter-button:hover {
-  color: var(--color-text-primary);
-  background: var(--color-hover);
-}
-
-.filter-button--active {
-  color: var(--color-text-brand);
-  background: var(--color-brand-primary-soft);
-  border-color: color-mix(in srgb, var(--color-brand-primary) 36%, transparent);
-}
-
-.filter-count {
-  min-width: 18px;
-  padding: 1px 5px;
-  color: inherit;
-  background: color-mix(in srgb, currentColor 10%, transparent);
-  border-radius: var(--radius-full);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  text-align: center;
-}
+.filter-bar {display:flex;gap:19px;flex-wrap:wrap;align-items:center;}
+.filter-button {display:flex;align-items:center;gap:7px;cursor:pointer;border:0;background:transparent;border-radius:0;
+  position:relative;padding:7px 0 13px;font-size:var(--text-base);color:var(--color-text-secondary);}
+.filter-button::after {content:"";position:absolute;left:0;right:0;bottom:0;height:2px;transform:scaleX(0);
+  border-radius:var(--radius-full);background:currentColor;}
+.filter-button:hover,.filter-button--active {color:var(--color-text-brand);}
+.filter-button--active {font-weight:var(--weight-semibold);}
+.filter-button--active::after {transform:scaleX(1);}
+.filter-count {font-size:var(--text-xs);border-radius:var(--radius-sm);background:var(--color-surface-inset);
+  padding:1px 6px;min-width:19px;font-variant-numeric:tabular-nums;}
+.filter-button--active .filter-count {background:var(--color-brand-primary-soft);}
+@media(prefers-reduced-motion:no-preference){.filter-button::after {transition:transform var(--transition-spring);}}
+@container workspace (max-width:850px){.filter-bar{gap:14px;}.filter-button {font-size:var(--text-sm);gap:5px;}}
 </style>

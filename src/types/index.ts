@@ -1,6 +1,6 @@
-export type Platform = "windows" | "macos" | "ios" | "android" | "web";
+export type Platform = "windows" | "macos" | "ios" | "android" | "linux" | "chromeos" | "web";
 
-export type DeviceType = "desktop" | "laptop" | "phone" | "tablet";
+export type DeviceType = "desktop" | "laptop" | "phone" | "tablet" | "browser";
 
 export interface Device {
   id: string;
@@ -23,6 +23,8 @@ export interface TransferFile {
   size: number;
   mimeType?: string;
   checksum?: string;
+  /** Desktop receipt only. Never serialized to a network peer. */
+  savedPath?: string | null;
 }
 
 export type TransferStatus =
@@ -49,6 +51,9 @@ export type RelayStage =
   | "completed";
 
 export interface TransferTask {
+  /** Host-only distribution identity, never advertised to the other recipients. */
+  dispatchId?: string | null;
+  dispatchAttempt?: number | null;
   id: string;
   direction: TransferDirection;
   sourceDeviceId: string;

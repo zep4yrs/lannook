@@ -2,7 +2,9 @@
 import { useRouter } from "vue-router";
 import { shallowRef } from "vue";
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import { ArrowLeft, BookOpen, Shield } from "lucide-vue-next";
+import { ArrowLeft, ArrowUpRight, BookOpen, RefreshCw, ChevronRight, Download, Scale, ShieldCheck, FileText, Info } from "lucide-vue-next";
+import AppButton from "@/components/ui/AppButton.vue";
+import { legalConfig } from "@/config/legal";
 import AppLogo from "../components/common/AppLogo.vue";
 import { useAppStore } from "@/stores/app";
 import { useLocale } from "@/i18n";
@@ -14,9 +16,10 @@ const appStore = useAppStore();
 const { t } = useLocale();
 const availableUpdate = shallowRef<Update | null>(null);
 const checkingUpdate = shallowRef(false);
+const installing = shallowRef(false);
 
 async function checkForUpdate() {
-  if (!isTauri() || checkingUpdate.value) return;
+  if (!isTauri() || checkingUpdate.value || installing.value) return;
   checkingUpdate.value = true;
   try {
     availableUpdate.value = await check();
@@ -32,274 +35,125 @@ async function checkForUpdate() {
 }
 
 async function installUpdate() {
-  if (!availableUpdate.value) return;
+  if (!availableUpdate.value || installing.value || checkingUpdate.value) return;
+  installing.value = true;
   try {
     await availableUpdate.value.downloadAndInstall();
     availableUpdate.value = null;
     appStore.pushToast("success", t("about.updateInstalled"));
   } catch (error) {
     appStore.pushToast("error", t("about.updateError"), error instanceof Error ? error.message : undefined);
+  } finally {
+    installing.value = false;
   }
 }
 
 function goBack() {
-  router.back();
+  if (history.state?.back) router.back();
+  else void router.replace("/help");
 }
+
+const links = [
+  { icon:BookOpen, label:"about.help", to:"/help" },
+  { icon:ShieldCheck, label:"settings.privacy", to:"/legal/privacy" },
+  { icon:FileText, label:"settings.terms", to:"/legal/terms" },
+  { icon:Scale, label:"settings.disclaimer", to:"/legal/disclaimer" },
+  { icon:Info, label:"prefs.about", to:"/settings?section=about" },
+];
 
 const thirdPartyLibs = [
   { name: "Vue", license: "MIT", url: "https://vuejs.org" },
   { name: "Tauri", license: "MIT / Apache-2.0", url: "https://tauri.app" },
   { name: "Lucide Icons", license: "ISC", url: "https://lucide.dev" },
   { name: "Axum", license: "MIT", url: "https://github.com/tokio-rs/axum" },
+  { name: "Anime.js", license: "MIT", url: "https://animejs.com" },
+  { name: "Reka UI", license: "MIT", url: "https://reka-ui.com" },
+  { name: "Pinia", license: "MIT", url: "https://pinia.vuejs.org" },
+  { name: "Vue Router", license: "MIT", url: "https://router.vuejs.org" },
 ];
 </script>
 
 <template>
-  <div class="about-page">
-    <button class="back-btn" @click="goBack">
-      <ArrowLeft :size="16" />
-      <span>{{ t("about.back") }}</span>
-    </button>
-
-    <div class="about-card">
-      <!-- Logo & Name -->
-      <div class="about-header">
-        <AppLogo :size="64" />
-        <h1 class="app-name">{{ APP_NAME }}</h1>
-        <span class="app-version">v{{ appStore.appVersion }}</span>
-      </div>
-
-      <!-- Description -->
-      <p class="app-desc">{{ t("about.tagline") }}</p>
-      <p class="app-tagline">CONNECT NEARBY. TRANSFER FREELY.</p>
-
-      <div v-if="isTauri()" class="update-actions">
-        <button class="update-btn" type="button" :disabled="checkingUpdate" @click="checkForUpdate">
-          {{ checkingUpdate ? t("about.checkingUpdate") : t("about.checkUpdate") }}
-        </button>
-        <button v-if="availableUpdate" class="update-btn update-btn--primary" type="button" @click="installUpdate">
-          {{ t("about.installUpdate", { version: availableUpdate.version }) }}
-        </button>
-      </div>
-
-      <div class="about-links">
-        <RouterLink to="/help" class="about-link">
-          <BookOpen :size="14" />
-          <span>{{ t("about.help") }}</span>
-        </RouterLink>
-        <RouterLink to="/legal/privacy" class="about-link">
-          <Shield :size="14" />
-          <span>{{ t("settings.privacy") }}</span>
-        </RouterLink>
-        <RouterLink to="/legal/terms" class="about-link">{{ t("settings.terms") }}</RouterLink>
-        <RouterLink to="/legal/disclaimer" class="about-link">{{ t("settings.disclaimer") }}</RouterLink>
-      </div>
-
-      <!-- Third-party credits -->
-      <div class="about-credits">
-        <h3 class="credits-title">{{ t("about.thirdParty") }}</h3>
-        <div class="credits-list">
-          <a
-            v-for="lib in thirdPartyLibs"
-            :key="lib.name"
-            :href="lib.url"
-            target="_blank"
-            rel="noopener"
-            class="credit-item"
-          >
-            <span class="credit-name">{{ lib.name }}</span>
-            <span class="credit-license">{{ lib.license }}</span>
-          </a>
+  <div class="ln-page">
+    <header class="ln-top">
+      <div><h1>{{t("prefs.openAbout")}}</h1></div>
+      <button class="ln-link" @click="goBack"><ArrowLeft :size="15"/>{{t("about.back")}}</button>
+    </header>
+    <div class="ln-board">
+      <article class="ln-panel identity">
+        <section class="ln-figure skyline">
+          <div class="ln-row wordmark"><AppLogo :size="78" /><div class="ln-grow">
+            <h2>{{APP_NAME}}</h2><p>{{t("about.tagline")}}</p>
+          </div></div>
+          <p class="intro">{{t('info.lan')}}</p>
+        </section>
+        <section class="release">
+          <div class="ln-row release-title">
+            <div>
+              <h3 class="ln-title">{{ t("info.status") }}</h3>
+              <span class="version">{{appStore.appVersion==='—'?'—':'v'+appStore.appVersion}}</span>
+            </div>
+            <div class="ln-row" v-if="isTauri()">
+              <AppButton v-if="availableUpdate" :loading="installing" :disabled="checkingUpdate" @click="installUpdate">
+                <Download v-if="!installing" :size="16"/>{{ installing ? t('info.updating') : t("about.installUpdate",{version:availableUpdate.version}) }}
+              </AppButton>
+              <AppButton v-else variant="secondary" :loading="checkingUpdate" @click="checkForUpdate">
+                <RefreshCw v-if="!checkingUpdate" :size="15"/>{{checkingUpdate?t("about.checkingUpdate"):t("about.checkUpdate")}}
+              </AppButton>
+            </div>
+          </div>
+          <p class="ln-sub" v-if="isTauri()">{{t("info.updateHint")}}</p>
+        </section>
+        <section class="credits">
+          <h3 class="ln-title">{{t("info.notices")}}</h3>
+          <div class="libraries">
+            <a v-for="lib in thirdPartyLibs" :key="lib.name" :href="lib.url" target="_blank" rel="noopener noreferrer"
+              :aria-label="t('info.openWeb',{name:lib.name})+' · '+lib.license" class="ln-row">
+              <span>{{lib.name}}</span><small>{{lib.license}}</small><ArrowUpRight :size="13"/>
+            </a>
+          </div>
+        </section>
+      </article>
+      <aside class="ln-panel">
+        <div class="ln-head">
+          <h2 class="ln-title"><ShieldCheck :size="19"/>{{t("info.access")}}</h2>
+          <p class="ln-sub">{{t("info.privacy")}}</p>
         </div>
-      </div>
-
-      <!-- Privacy note -->
-      <p class="privacy-note">
-        {{ t("about.privacyNote") }}
-      </p>
+        <nav :aria-label="t('manual.links')">
+          <RouterLink v-for="link in links" :key="link.to" class="ln-row" :to="link.to">
+            <component :is="link.icon" :size="17"/><span class="ln-grow">{{t(link.label)}}</span><ChevronRight :size="15"/>
+          </RouterLink>
+        </nav>
+        <div class="license ln-row"><span>{{t("info.project")}}</span><code>{{legalConfig.license}}</code></div>
+      </aside>
     </div>
   </div>
 </template>
-
 <style scoped>
-.about-page {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding-top: 16px;
-}
-
-.back-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  padding: 6px 12px;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: background var(--transition-fast), color var(--transition-fast);
-}
-
-.back-btn:hover {
-  background: var(--color-hover);
-  color: var(--color-text-primary);
-}
-
-.about-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  max-width: 420px;
-  width: 100%;
-  margin-top: 32px;
-  padding: 40px 32px;
-  background: var(--color-surface-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-}
-
-.about-header {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-}
-
-.app-name {
-  font-size: 28px;
-  font-weight: var(--weight-bold);
-  color: var(--color-text-primary);
-  letter-spacing: 0.04em;
-  margin: 0;
-}
-
-.app-version {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  background: var(--color-surface-inset);
-  padding: 2px 10px;
-  border-radius: var(--radius-full);
-}
-
-.update-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin: 18px 0 4px;
-}
-
-.update-btn {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-card);
-  color: var(--color-text-brand);
-  padding: 8px 14px;
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
-.update-btn--primary {
-  border-color: var(--color-brand-primary);
-  background: var(--color-brand-primary);
-  color: var(--color-text-inverse);
-}
-
-.update-btn:disabled {
-  cursor: wait;
-  opacity: 0.6;
-}
-
-.app-desc {
-  margin-top: 16px;
-  font-size: var(--text-base);
-  color: var(--color-text-secondary);
-}
-
-.app-tagline {
-  margin-top: 4px;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.about-links {
-  display: flex;
-  gap: 16px;
-  margin-top: 24px;
-}
-
-.about-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  text-decoration: none;
-  transition: color var(--transition-fast);
-}
-
-.about-link:hover {
-  color: var(--color-brand-primary);
-}
-
-.about-credits {
-  width: 100%;
-  margin-top: 28px;
-  padding-top: 20px;
-  border-top: 1px solid var(--color-border);
-}
-
-.credits-title {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text-tertiary);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  margin: 0 0 12px;
-}
-
-.credits-list {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.credit-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-inset);
-  text-decoration: none;
-  transition: background var(--transition-fast);
-}
-
-.credit-item:hover {
-  background: var(--color-hover);
-}
-
-.credit-name {
-  font-size: var(--text-sm);
-  color: var(--color-text-primary);
-}
-
-.credit-license {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-
-.privacy-note {
-  margin-top: 24px;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  text-align: center;
-  line-height: 1.6;
+.identity {overflow:hidden;}
+.skyline,.release,.credits {padding:25px 28px;}
+.skyline,.release {border-bottom:1px solid var(--color-border);}
+.wordmark {gap:16px;}
+.wordmark h2 {font-size:clamp(29px,3.4vw,38px);line-height:1.15;letter-spacing:-1.5px;}
+.wordmark p {margin-top:3px;color:var(--color-text-brand);font-size:var(--text-base);font-weight:var(--weight-medium);}
+.intro {margin-top:16px;max-width:58ch;color:var(--color-text-secondary);line-height:1.85;font-size:var(--text-base);}
+.release-title,.license {justify-content:space-between;gap:12px;flex-wrap:wrap;}
+.version {display:block;margin-top:3px;font:var(--text-sm) var(--font-mono);color:var(--color-text-secondary);}
+.ln-sub {margin-top:12px;line-height:1.8;}
+.libraries {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px;margin:11px -7px -9px;}
+.libraries a,nav a {text-decoration:none;color:var(--color-text-primary);padding:10px 8px;border-radius:var(--radius-md);}
+.libraries a:hover,nav a:hover {background:var(--color-hover);color:var(--color-text-brand);}
+.libraries small {margin-left:auto;text-align:right;font-size:var(--text-xs);color:var(--color-text-secondary);}
+.libraries a svg,nav a svg {color:var(--color-text-secondary);flex:none;}
+nav {padding:10px;}
+nav a {gap:12px;padding:13px;}
+.license {border-top:1px solid var(--color-border);padding:16px 22px;font-size:var(--text-sm);color:var(--color-text-secondary);}
+.license code {font-family:var(--font-mono);}
+@container workspace (max-width:900px) {.skyline,.release,.credits {padding:20px;}.libraries {gap:0 8px;}.libraries a {flex-wrap:wrap;}}
+@media (prefers-reduced-motion:no-preference){
+  .wordmark img {transition:transform var(--transition-spring);}
+  .skyline:hover img {transform:rotate(-5deg) translateY(-2px);}
+  a svg {transition:transform var(--transition-fast);}
+  a:hover svg:last-child {transform:translate(2px,-1px);}
 }
 </style>

@@ -141,6 +141,18 @@ pub async fn ws_handler(
     ws.on_upgrade(move |socket| handle_socket(socket, rx, state, device))
 }
 
+/// A remote browser only needs a receipt identifier. Folder names can
+/// include the local account name and are reserved for the control socket.
+fn serialize_for_client(event: &WsEvent, browser: bool) -> serde_json::Result<String> {
+    if let (true, WsEvent::TransferCompleted { transfer_id, .. }) = (browser, event) {
+        return serde_json::to_string(&serde_json::json!({
+            "type": "transfer.completed",
+            "payload": { "transferId": transfer_id }
+        }));
+    }
+    serde_json::to_string(event)
+}
+
 /// Handle an individual WebSocket connection.
 /// Forwards broadcast events to the client and handles incoming messages (ping/pong).
 async fn handle_socket(
@@ -170,7 +182,7 @@ async fn handle_socket(
                     if !should_deliver_event(&event, device_id.as_deref(), &state).await {
                         continue;
                     }
-                    let json = match serde_json::to_string(&event) {
+                    let json = match serialize_for_client(&event, device_id.is_some()) {
                         Ok(j) => j,
                         Err(e) => {
                             tracing::error!("Failed to serialize WsEvent: {}", e);
@@ -309,6 +321,19 @@ mod tests {
     use super::{add_device_connection, device_session_event, remove_device_connection};
     use crate::storage::DeviceRecord;
     use std::collections::HashMap;
+
+    #[test]
+    fn completion_receipts_hide_host_paths_from_browser_clients() {
+        let event = super::WsEvent::TransferCompleted {
+            transfer_id: "batch-1".into(),
+            save_path: "private-test-folder/file.pdf".into(),
+        };
+        let remote = super::serialize_for_client(&event, true).unwrap();
+        let local = super::serialize_for_client(&event, false).unwrap();
+        assert!(remote.contains("batch-1") && remote.contains("transfer.completed"));
+        assert!(!remote.contains("private-test-folder"));
+        assert!(local.contains("private-test-folder"));
+    }
 
     fn device(approved: bool, trusted: bool) -> DeviceRecord {
         DeviceRecord {

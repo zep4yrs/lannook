@@ -236,6 +236,8 @@ pub fn run() {
             commands::server_cmd::open_receive_folder,
             commands::server_cmd::reveal_in_folder,
             commands::transfer_cmd::send_files_to_device,
+            commands::transfer_cmd::send_files_to_devices,
+            commands::transfer_cmd::resend_dispatch_member,
             commands::transfer_cmd::get_file_metadata,
             commands::transfer_cmd::get_pending_transfers,
             commands::transfer_cmd::pause_transfer,
@@ -351,6 +353,10 @@ fn update_tray_label(app: &tauri::AppHandle, active_count: usize) {
 
 fn send_desktop_notification(app: &tauri::AppHandle, title: &str, body: &str) {
     use tauri_plugin_notification::NotificationExt;
+    // A foreground window already renders actionable device and transfer notices.
+    if app.get_webview_window("main").is_some_and(|window| window.is_focused().unwrap_or(false)) {
+        return;
+    }
     if let Err(error) = app.notification().builder().title(title).body(body).show() {
         tracing::warn!("Failed to show desktop notification: {}", error);
     }
@@ -388,11 +394,12 @@ async fn monitor_transfer_events(state: SharedState, app: tauri::AppHandle) {
             Err(_) => break,
         };
 
+        let mut just_started = false;
         match &event {
             WsEvent::TransferStarted { transfer_id }
             | WsEvent::TransferResumed { transfer_id }
             | WsEvent::TransferDownloadStarted { transfer_id } => {
-                active.insert(transfer_id.clone(), ());
+                just_started = active.insert(transfer_id.clone(), ()).is_none();
                 update_tray_label(&app, active.len());
             }
             WsEvent::TransferPaused { transfer_id }
@@ -410,7 +417,7 @@ async fn monitor_transfer_events(state: SharedState, app: tauri::AppHandle) {
 
         match &event {
             WsEvent::TransferStarted { transfer_id }
-            | WsEvent::TransferDownloadStarted { transfer_id } => {
+            | WsEvent::TransferDownloadStarted { transfer_id } if just_started => {
                 let label = transfer_file_label(&state, transfer_id).await;
                 send_desktop_notification(&app, "传输开始", &label);
             }

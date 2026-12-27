@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, provide, ref, shallowRef } from "vue";
+import { computed, onMounted, onUnmounted, provide, ref, nextTick } from "vue";
 import { RouterLink, RouterView } from "vue-router";
 import {
   Home,
@@ -8,6 +8,7 @@ import {
   Monitor,
   Settings,
   HelpCircle,
+  Wifi, QrCode,
 } from "lucide-vue-next";
 import { useAppStore } from "../stores/app";
 import { useDevicesStore } from "../stores/devices";
@@ -17,7 +18,7 @@ import ThemeToggle from "../components/common/ThemeToggle.vue";
 import AppLogo from "../components/common/AppLogo.vue";
 import ConfirmDialog from "../components/common/ConfirmDialog.vue";
 import ConnectDevicePanel from "../components/overlays/ConnectDevicePanel.vue";
-import DeviceAccessRequestDialog from "../components/overlays/DeviceAccessRequestDialog.vue";
+import { useActivityNotices } from "@/composables/useActivityNotices";
 import WindowCaption from "../components/common/WindowCaption.vue";
 import { openConnectPanelKey } from "../composables/useConnectPanel";
 import { wsClient } from "@/services/websocket";
@@ -41,8 +42,32 @@ const inTauriShell = isDesktopShell(platform);
 const showCaption = inTauriShell && platform !== "mac";
 
 const showConnectPanel = ref(false);
-const accessDecisionPending = shallowRef(false);
-const pendingDeviceAccess = computed(() => devicesStore.currentPendingApproval);
+const trigger = ref<HTMLButtonElement>();
+const panel = ref<HTMLElement>();
+let openedFrom: HTMLElement | null = null;
+function closeConnectPanel() {
+  if (!showConnectPanel.value) return;
+  const restore = panel.value?.contains(document.activeElement);
+  showConnectPanel.value = false;
+  if (restore) {
+    const target = openedFrom?.isConnected ? openedFrom : trigger.value;
+    void nextTick(() => target?.focus({preventScroll:true}));
+  }
+}
+function handleEscape(event:KeyboardEvent) {
+  if (event.defaultPrevented || event.key !== "Escape" || !showConnectPanel.value) return;
+  if (document.querySelector('[role="dialog"],[role="alertdialog"]')) return;
+  closeConnectPanel();
+}
+
+function dismissOutside(event: Event) {
+  if (!showConnectPanel.value || !(event.target instanceof Node)) return;
+  if (trigger.value?.contains(event.target) || panel.value?.contains(event.target)) return;
+  // Keep the user's new focus when leaving the disclosure.
+  showConnectPanel.value = false;
+}
+useActivityNotices();
+const requests = computed(() => devicesStore.pendingApprovals);
 
 function refreshDevicesAfterSocketConnect() {
   void devicesStore.fetchDevices();
@@ -50,6 +75,11 @@ function refreshDevicesAfterSocketConnect() {
 
 // anime.js choreography: after the CSS fade completes, stagger the page's
 // top-level blocks upward (animejs.com v4 — MIT).
+function resetPageScroll(el: Element) {
+  const scroller = el.closest(".shell-content");
+  if (scroller) scroller.scrollTop = 0;
+}
+
 function onPageEntered(el: Element) {
   staggerIn(el.querySelectorAll(":scope > *"), { gap: 55, distance: 12 });
 }
@@ -59,6 +89,9 @@ const emit = defineEmits<{
 }>();
 
 onMounted(async () => {
+  window.addEventListener("keydown",handleEscape);
+  document.addEventListener("pointerdown", dismissOutside, true);
+  document.addEventListener("focusin", dismissOutside);
   await appStore.initialize();
   await settingsStore.fetchSettings();
   // Subscribe before opening the socket. Otherwise a phone that reconnects
@@ -74,11 +107,17 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  window.removeEventListener("keydown",handleEscape);
+  document.removeEventListener("pointerdown", dismissOutside, true);
+  document.removeEventListener("focusin", dismissOutside);
   wsClient.off("connected", refreshDevicesAfterSocketConnect);
 });
 
 function openConnectPanel() {
+  openedFrom = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const keyboard = openedFrom?.matches(":focus-visible");
   showConnectPanel.value = true;
+  if (keyboard) void nextTick(() => panel.value?.querySelector<HTMLElement>(".close-btn")?.focus({preventScroll:true}));
 }
 
 // audit-13: stopping the service kills in-flight transfers, so warn first.
@@ -102,46 +141,9 @@ function confirmStopService() {
 provide(openConnectPanelKey, openConnectPanel);
 
 function handleConnectDevice() {
-  showConnectPanel.value = !showConnectPanel.value;
+  if (showConnectPanel.value) closeConnectPanel();
+  else openConnectPanel();
   emit("connect-device");
-}
-
-async function allowDeviceAccess(deviceId: string, trusted: boolean, expiryHours?: number) {
-  const deviceName = devicesStore.devices.find((device) => device.id === deviceId)?.name ?? t("device.thisDevice");
-  accessDecisionPending.value = true;
-  try {
-    const succeeded = await devicesStore.approveDevice(deviceId, trusted, expiryHours);
-    if (succeeded) {
-      appStore.pushToast(
-        "success",
-        trusted ? t("device.trusted") : t("device.allowedOnce"),
-        trusted
-          ? t("device.trustedDescription", { name: deviceName })
-          : t("device.allowedOnceDescription", { name: deviceName })
-      );
-    } else {
-      appStore.pushToast("error", t("device.permissionUpdateFailed"), t("device.permissionUpdateFailedDescription"));
-    }
-  } finally {
-    accessDecisionPending.value = false;
-    await devicesStore.fetchDevices();
-  }
-}
-
-async function rejectDeviceAccess(deviceId: string) {
-  const deviceName = devicesStore.devices.find((device) => device.id === deviceId)?.name ?? t("device.thisDevice");
-  accessDecisionPending.value = true;
-  try {
-    const succeeded = await devicesStore.rejectDevice(deviceId);
-    if (succeeded) {
-      appStore.pushToast("info", t("device.rejected"), t("device.rejectedDescription", { name: deviceName }));
-    } else {
-      appStore.pushToast("error", t("device.permissionUpdateFailed"), t("device.permissionUpdateFailedDescription"));
-    }
-  } finally {
-    accessDecisionPending.value = false;
-    await devicesStore.fetchDevices();
-  }
 }
 
 const navItems = computed(() => [
@@ -158,27 +160,29 @@ const navItems = computed(() => [
     <header class="toolbar" data-tauri-drag-region>
       <div class="toolbar-left" data-tauri-drag-region>
         <RouterLink to="/" class="brand" :title="`${APP_NAME} ${t('nav.home')}`" aria-label="LanNook">
-          <AppLogo :size="24" />
+          <AppLogo :size="32" /><strong>{{ APP_NAME }}</strong>
         </RouterLink>
 
         <nav class="nav-tabs" :aria-label="t('mobile.navigation')">
           <RouterLink
             v-for="item in navItems"
             :key="item.path"
-            :to="item.path"
+            :to="item.path === '/devices' && requests.length ? {name:'devices',query:{device:requests[0].id}} : item.path"
+            :aria-label="item.label+(item.path==='/devices' && requests.length ? ' · '+t('notice.requestCount',{count:requests.length}) : '')" :title="item.label"
             class="nav-tab"
             exact-active-class="nav-tab--active"
           >
             <component :is="item.icon" :size="15" />
             <span>{{ item.label }}</span>
+            <b v-if="item.path==='/devices' && requests.length" class="pending-badge">{{requests.length}}</b>
           </RouterLink>
         </nav>
       </div>
 
       <div class="toolbar-right">
-        <span class="network-badge" :title="t('settings.network')">{{ appStore.networkName }}</span>
+        <span v-if="appStore.networkName" class="network-badge" :title="appStore.networkName"><Wifi :size="14" />{{ appStore.networkName }}</span>
 
-        <span class="status-indicator" :title="appStore.serverRunning ? t('app.running') : t('app.stopped')">
+        <div class="service-pill"><span class="status-indicator" :title="appStore.serverRunning ? t('app.running') : t('app.stopped')">
           <span
             class="status-dot"
             :class="appStore.serverRunning ? 'status-dot--running' : 'status-dot--stopped'"
@@ -189,14 +193,14 @@ const navItems = computed(() => [
           {{ appStore.serverRunning ? t("app.stopService") : t("app.startService") }}
         </button>
 
-        <span class="device-count-badge">
-          {{ t("app.deviceCount", { count: devicesStore.onlineDevices.length }) }}
-        </span>
-
-        <button class="btn-primary" @click="handleConnectDevice">
-          {{ t("app.connectDevice") }}
+        </div>
+        <button ref="trigger" class="btn-primary" type="button" :aria-expanded="showConnectPanel" aria-controls="connection-options" @click="handleConnectDevice">
+          <QrCode :size="15" />{{ t("app.connectDevice") }}
         </button>
 
+        <div ref="panel" class="connect-anchor">
+          <ConnectDevicePanel :visible="showConnectPanel" @close="closeConnectPanel" />
+        </div>
         <ThemeToggle />
 
         <RouterLink to="/help" class="icon-btn icon-btn--link" :title="t('nav.help')" :aria-label="t('nav.help')">
@@ -211,28 +215,16 @@ const navItems = computed(() => [
       </div>
     </header>
 
-    <!-- ─── Content ─── -->
     <main class="shell-content">
       <div class="content-wrapper">
         <RouterView v-slot="{ Component }">
-          <Transition name="page" mode="out-in" @after-enter="onPageEntered">
+          <Transition name="page" mode="out-in" @enter="resetPageScroll" @after-enter="onPageEntered">
             <component :is="Component" />
           </Transition>
         </RouterView>
       </div>
     </main>
 
-    <!-- ─── Overlays ─── -->
-    <ConnectDevicePanel
-      :visible="showConnectPanel"
-      @close="showConnectPanel = false"
-    />
-    <DeviceAccessRequestDialog
-      :device="pendingDeviceAccess"
-      :pending="accessDecisionPending"
-      @allow="allowDeviceAccess"
-      @reject="rejectDeviceAccess"
-    />
     <ConfirmDialog
       :visible="stopServiceConfirmVisible"
       :title="t('app.stopServiceConfirmTitle')"
@@ -456,9 +448,9 @@ const navItems = computed(() => [
 }
 
 .content-wrapper {
-  max-width: 1100px;
+  max-width: var(--content-max-width);
   margin: 0 auto;
-  padding: 24px 32px;
+  padding: clamp(17px,2.1vw,30px) clamp(22px,3.3vw,44px);
 }
 
 /* ─── Page transition (board.json motion tiers) ─── */
@@ -480,4 +472,33 @@ const navItems = computed(() => [
   .page-enter-active,
   .page-leave-active { transition-duration: 1ms; }
 }
+
+.brand { width:auto; gap:8px; padding:0 8px 0 2px; color:var(--color-text-primary);
+  font-size:var(--text-lg); text-decoration:none; letter-spacing:-.65px; }
+.brand strong {font-weight:720;}
+.brand::after { content:""; height:20px; border-right:1px solid var(--color-border); margin-left:11px; }
+.network-badge,.service-pill,.btn-primary { display:inline-flex; align-items:center; gap:7px; white-space:nowrap; }
+.network-badge { color:var(--color-text-secondary); background:transparent; font-weight:var(--weight-normal); }
+.network-badge svg { flex:none; color:var(--color-text-secondary); }
+.service-pill { gap:2px; border:1px solid var(--color-border); background:var(--color-surface-card);
+  padding:0 4px 0 9px; border-radius:var(--radius-md); }
+.service-toggle-btn { border:0; background:none; color:var(--color-text-secondary); padding-inline:6px; height:31px; }
+.service-toggle-btn:hover { color:var(--color-text-brand); background:var(--color-selected); }
+.nav-tab--active { color:var(--color-text-brand); font-weight:var(--weight-semibold); }
+@media (max-width:1270px) { .network-badge {display:none;} }
+@media (max-width:1120px) { .toolbar-right {gap:5px;} .nav-tab {padding-inline:9px;} }
+@media (max-width:940px) { .brand strong,.brand::after{display:none;} }
+@media (max-width:820px) { .brand{padding:0;} .toolbar,.toolbar-left,.toolbar-right{gap:4px;} .nav-tab{padding-inline:7px;} }
+@media (prefers-reduced-motion:no-preference) {
+  .brand img,.nav-tab svg {transition:transform var(--transition-spring);}
+  .brand:hover img {transform:rotate(-7deg) translateY(-1px);}
+  .nav-tab:active svg {transform:scale(.87);}
+  .nav-tab--active svg {animation:nav-land .36s cubic-bezier(.28,.72,.26,1.24);}
+}
+@keyframes nav-land {from{transform:translateY(-3px) scale(.85);}to{transform:none;}}
+
+.pending-badge {display:grid;place-items:center;min-width:17px;height:17px;border-radius:9px;padding-inline:4px;background:var(--color-brand-primary);color:#fff;font-size:11px;font-weight:600;}
+.connect-anchor {display:contents;}
+.shell-content {min-width:0;overscroll-behavior:contain;}
+.btn-primary[aria-expanded=true] {background:var(--color-brand-primary-deep);}
 </style>

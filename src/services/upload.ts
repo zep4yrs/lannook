@@ -1,4 +1,5 @@
 import {
+  HttpError,
   uploadChunkWithProgress,
   getCompletedChunks,
   completeTransfer,
@@ -9,7 +10,40 @@ const DEFAULT_CHUNK_SIZE = 512 * 1024;
 const PROGRESS_INTERVAL_MS = 100;
 const EMA_ALPHA = 0.35;
 const MAX_AUTO_RETRIES = 2;
-const AUTO_RETRY_BASE_DELAY_MS = 1000;
+const AUTO_RETRY_BASE_DELAY_MS = 800;
+
+// Older phone webviews lack AbortSignal.timeout and AbortSignal.any.
+export async function timed<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
+  timeout = 20_000,
+): Promise<T> {
+  if (signal?.aborted) throw new Error("cancelled");
+  const timer = new AbortController();
+  const abort = () => timer.abort();
+  const handle = setTimeout(abort, timeout);
+  signal?.addEventListener("abort", abort, {once: true});
+  try {
+    return await run(timer.signal);
+  } finally {
+    clearTimeout(handle);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
+export function checkpointBytes(indices: number[], fileSize: number, chunkSize: number) {
+  if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) throw new Error("Invalid chunk size");
+  const total = Math.ceil(fileSize / chunkSize);
+  const completed = new Set<number>();
+  let bytes = 0;
+  for (const index of indices) {
+    if (!Number.isSafeInteger(index) || index < 0 || index >= total) throw new Error("Invalid checkpoint");
+    if (completed.has(index)) continue;
+    completed.add(index);
+    bytes += Math.min(chunkSize, fileSize - index * chunkSize);
+  }
+  return { bytes, completed };
+}
 
 export interface UploadProgress {
   fileName: string;
@@ -36,6 +70,7 @@ export interface UploadProgress {
  */
 export class FileUploader {
   private cancelled = false;
+  private controller = new AbortController();
   private readonly sessionToken: string;
   private readonly onProgress: (p: UploadProgress) => void;
   private transferTotalBytes = 0;
@@ -43,6 +78,7 @@ export class FileUploader {
   private transferStartedAt = 0;
   private samples: Array<{ at: number; bytes: number }> = [];
   private lastProgressAt = 0;
+  private lastConfirmed = 0;
   private smoothedSpeed = 0;
   private autoRetriesLeft = MAX_AUTO_RETRIES;
 
@@ -51,9 +87,9 @@ export class FileUploader {
     this.onProgress = onProgress;
   }
 
-  beginTransfer(totalBytes: number): void {
+  beginTransfer(totalBytes: number, completedBytes = 0): void {
     this.transferTotalBytes = Math.max(totalBytes, 0);
-    this.transferredBeforeCurrentFile = 0;
+    this.transferredBeforeCurrentFile = Math.min(this.transferTotalBytes, Math.max(completedBytes, 0));
     this.transferStartedAt = Date.now();
     this.samples = [];
     this.lastProgressAt = 0;
@@ -65,23 +101,31 @@ export class FileUploader {
     transferId: string,
     file: File,
     fileId?: string,
-    chunkSize = DEFAULT_CHUNK_SIZE
+    chunkSize = DEFAULT_CHUNK_SIZE,
+    checkpoint?: number[]
   ): Promise<void> {
     if (this.cancelled) throw new Error("cancelled");
     if (!this.transferStartedAt) this.beginTransfer(file.size);
 
+    this.autoRetriesLeft = MAX_AUTO_RETRIES;
+    this.lastConfirmed = 0;
     while (true) {
       try {
-        await this.uploadFileOnce(transferId, file, fileId, chunkSize);
+        await this.uploadFileOnce(transferId, file, fileId, chunkSize, checkpoint);
         return;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (this.cancelled || message === "cancelled") throw error;
+        // XHR can report all bytes sent before the server rejects or pauses
+        // this chunk. Once interrupted, show acknowledged progress only.
+        this.emitProgress(file.name, this.lastConfirmed, file.size, true, "failed");
+        if (error instanceof HttpError && error.status < 500 && ![408, 429].includes(error.status)) throw error;
         if (this.autoRetriesLeft <= 0) throw error;
+        checkpoint = undefined;
         // A failed file re-enters from its chunk checkpoint, so a retry only
         // resends what the network actually lost.
         this.autoRetriesLeft -= 1;
-        this.emitProgress(file.name, 0, file.size, true, "retrying");
+        this.emitProgress(file.name, this.lastConfirmed, file.size, true, "retrying");
         await this.sleep(AUTO_RETRY_BASE_DELAY_MS);
       }
     }
@@ -91,23 +135,22 @@ export class FileUploader {
     transferId: string,
     file: File,
     fileId: string | undefined,
-    chunkSize: number
+    chunkSize: number,
+    checkpoint?: number[]
   ): Promise<void> {
     if (this.cancelled) throw new Error("cancelled");
-    const safeChunkSize = Math.max(1, chunkSize);
+    const safeChunkSize = chunkSize;
     const totalChunks = Math.ceil(file.size / safeChunkSize);
-    let completedChunks: number[] = [];
-    try {
-      completedChunks = await getCompletedChunks(transferId, this.sessionToken, fileId);
-    } catch {
-      // Resume metadata is an optimization. A new transfer can still start.
-    }
-
-    const completed = new Set(completedChunks);
-    let fileTransferredBytes = completedChunks.reduce((total, index) => {
-      const start = index * safeChunkSize;
-      return total + Math.max(0, Math.min(safeChunkSize, file.size - start));
-    }, 0);
+    // A failed checkpoint read is not an empty checkpoint. Wait until the
+    // host can say what it kept, especially after losing a chunk response.
+    const completedChunks = checkpoint ?? await timed(
+      signal => getCompletedChunks(transferId, this.sessionToken, fileId, signal),
+      this.controller.signal,
+    );
+    if (this.cancelled) throw new Error("cancelled");
+    const { bytes, completed } = checkpointBytes(completedChunks, file.size, safeChunkSize);
+    this.lastConfirmed = bytes;
+    let fileTransferredBytes = bytes;
 
     this.emitProgress(file.name, fileTransferredBytes, file.size, true);
 
@@ -120,32 +163,30 @@ export class FileUploader {
       const buffer = await file.slice(start, end).arrayBuffer();
       const completedBeforeChunk = fileTransferredBytes;
 
-      await this.uploadChunkWithRetry(
-        transferId,
-        index,
-        buffer,
-        fileId,
+      if (this.cancelled) throw new Error("cancelled");
+      await uploadChunkWithProgress(
+        transferId, index, buffer, this.sessionToken,
         (loaded, total) => {
-          const chunkBytes = Math.max(0, Math.min(loaded, total));
-          this.emitProgress(
-            file.name,
-            completedBeforeChunk + chunkBytes,
-            file.size
-          );
-        }
+          if (!this.cancelled) {
+            const chunkBytes = Math.max(0, Math.min(loaded, total, end - start));
+            this.emitProgress(file.name, completedBeforeChunk + chunkBytes, file.size);
+          }
+        },
+        fileId, this.controller.signal,
       );
-
+      if (this.cancelled) throw new Error("cancelled");
       fileTransferredBytes = completedBeforeChunk + (end - start);
+      this.lastConfirmed = fileTransferredBytes;
       this.emitProgress(file.name, fileTransferredBytes, file.size, true);
     }
 
+    // The last chunk already reported this file. Advance the offset only once.
     this.transferredBeforeCurrentFile += file.size;
-    this.emitProgress(file.name, file.size, file.size, true);
   }
 
   async complete(transferId: string): Promise<void> {
     if (this.cancelled) throw new Error("cancelled");
-    await completeTransfer(transferId, this.sessionToken);
+    await timed(signal => completeTransfer(transferId, this.sessionToken, signal), this.controller.signal, 180_000);
   }
 
   private emitProgress(
@@ -202,44 +243,26 @@ export class FileUploader {
   }
 
   private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => window.setTimeout(resolve, ms));
-  }
-
-  private async uploadChunkWithRetry(
-    transferId: string,
-    index: number,
-    buffer: ArrayBuffer,
-    fileId: string | undefined,
-    onProgress: (loadedBytes: number, totalBytes: number) => void
-  ): Promise<void> {
-    const maxAttempts = 5;
-    let delay = 500;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      if (this.cancelled) throw new Error("cancelled");
-      try {
-        await uploadChunkWithProgress(
-          transferId,
-          index,
-          buffer,
-          this.sessionToken,
-          onProgress,
-          fileId
-        );
-        return;
-      } catch (error) {
-        if (attempt === maxAttempts || this.cancelled) throw error;
-        await this.sleep(delay);
-        delay *= 2;
-      }
-    }
+    const signal = this.controller.signal;
+    return new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(handle);
+        signal.removeEventListener("abort", wake);
+        resolve();
+      };
+      const handle = setTimeout(wake, ms);
+      signal.addEventListener("abort", wake, {once: true});
+      if (signal.aborted) wake();
+    });
   }
 
   async cancelTransfer(transferId: string): Promise<void> {
-    this.cancelled = true;
-    await cancelTransferApi(transferId, this.sessionToken);
+    this.cancel();
+    await timed(signal => cancelTransferApi(transferId, this.sessionToken, signal));
   }
 
   cancel(): void {
     this.cancelled = true;
+    this.controller.abort();
   }
 }

@@ -12,6 +12,10 @@ export function platformLabel(platform: Platform): string {
       return "macOS";
     case "windows":
       return "Windows";
+    case "linux":
+      return "Linux";
+    case "chromeos":
+      return "ChromeOS";
     case "web":
       return "Web";
     default:
@@ -23,11 +27,13 @@ export function deviceTypeLabel(t: DeviceType): string {
   const isEnglish = getCurrentLocale() === "en-US";
   switch (t) {
     case "desktop":
-      return isEnglish ? "Desktop" : "台式机";
+      return isEnglish ? "Computer" : "电脑";
     case "laptop":
       return isEnglish ? "Laptop" : "笔记本";
     case "phone":
       return isEnglish ? "Phone" : "手机";
+    case "browser":
+      return isEnglish ? "Browser" : "浏览器";
     case "tablet":
       return isEnglish ? "Tablet" : "平板";
     default:

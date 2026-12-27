@@ -59,12 +59,12 @@ const { t } = useLocale();
   justify-content: space-between;
   gap: 10px;
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
+  font-size:var(--text-base);
 }
 
 .address-heading small {
-  color: var(--color-text-tertiary);
-  font-size: 10px;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
   text-align: right;
 }
 
@@ -79,9 +79,9 @@ const { t } = useLocale();
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 9px 10px;
+  padding: 13px 16px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-surface-card);
   color: var(--color-text-secondary);
   text-align: left;
@@ -112,15 +112,15 @@ const { t } = useLocale();
 }
 
 .address-copy strong {
-  font-size: var(--text-xs);
+  font-size:var(--text-base);
   font-weight: var(--weight-medium);
 }
 
 .address-copy small {
   overflow: hidden;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -128,4 +128,9 @@ const { t } = useLocale();
 .selected-icon {
   color: var(--color-brand-primary);
 }
+.address-heading {display:flex;justify-content:space-between;align-items:center;gap:6px 12px;flex-wrap:wrap;}
+.address-heading small {font-size:var(--text-sm);font-weight:var(--weight-normal);}
+.address-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:12px;}
+.address-option {grid-template-columns:20px minmax(0,1fr) 18px;min-width:0;transition:background var(--transition-fast),border-color var(--transition-fast);}
+.address-copy {gap:5px;}
 </style>

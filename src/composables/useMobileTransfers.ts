@@ -1,211 +1,162 @@
 import { computed, onUnmounted, ref, watch, type Ref } from "vue";
-import {
-  cancelTransferApi,
-  getMyTransfers,
-  pauseTransferApi,
-  resumeTransferApi,
-} from "@/services/api";
+import { getMyTransfers, cancelTransferApi, pauseTransferApi } from "@/services/api";
 import { wsClient, type WsMessage } from "@/services/websocket";
 import { useLocale } from "@/i18n";
-import type { TransferTask } from "@/types";
+import type { TransferTask, TransferStatus } from "@/types";
+import { DownloadMeter, type DownloadSample } from "@/utils/dispatch";
+import { isActiveTask } from "@/utils/transferState";
+import { mergeBrowserTransfer, asTimestamp } from "@/utils/browserTransfers";
+import { useBrowserSend } from "./useBrowserSend";
 
-interface MobileTransfersOptions {
+interface Options {
   sessionToken: Ref<string | null>;
   isApproved: Ref<boolean>;
 }
 
-/**
- * Browser clients are deliberately limited to their own transfers. This
- * composable keeps that scoped list fresh without borrowing desktop-only
- * Pinia state or Tauri commands.
- */
-export function useMobileTransfers({ sessionToken, isApproved }: MobileTransfersOptions) {
+/** Only the browser's own receipts. Never read the host-side Pinia history here. */
+export function useMobileTransfers({sessionToken,isApproved}:Options) {
   const { t } = useLocale();
+  const activeSend = useBrowserSend();
   const transfers = ref<TransferTask[]>([]);
   const loading = ref(false);
-  const error = ref<string | null>(null);
-  let pollTimer: ReturnType<typeof window.setInterval> | null = null;
+  const loaded = ref(false);
+  const busy = ref("");
+  const error = ref("");
+  const actionError = ref("");
+  const meter = new DownloadMeter();
+  let generation = 0;
+  let tick = 0;
+  let scheduled = 0;
+  let disposed = false;
+  let queue = false;
+  const versions = new Map<string,number>();
 
-  function applyProgress(message: WsMessage) {
-    const data = message.payload as {
-      transferId?: string;
-      progress?: number;
-      transferredBytes?: number;
-      speedBytesPerSecond?: number;
-      remainingSeconds?: number | null;
-    } | undefined;
-    const transferId = data?.transferId;
-    if (!transferId) return;
-
-    const transfer = transfers.value.find((item) => item.id === transferId);
-    if (!transfer) {
-      void refresh();
-      return;
-    }
-
-    if (typeof data.progress === "number") transfer.progress = data.progress / 100;
-    if (typeof data.transferredBytes === "number") {
-      transfer.transferredBytes = data.transferredBytes;
-    }
-    if (typeof data.speedBytesPerSecond === "number") {
-      transfer.speedBytesPerSecond = data.speedBytesPerSecond;
-    }
-    if (typeof data.remainingSeconds === "number") {
-      transfer.remainingSeconds = data.remainingSeconds;
-    } else if (data?.remainingSeconds === null) {
-      transfer.remainingSeconds = undefined;
-    }
-    if (transfer.status !== "paused") transfer.status = "transferring";
+  function ready() {
+    return !disposed && !!sessionToken.value && isApproved.value && !document.hidden;
   }
-
-  function applyTerminalStatus(status: "completed" | "cancelled" | "failed") {
-    return (message: WsMessage) => {
-      const transferId = message.payload?.transferId;
-      if (typeof transferId !== "string") return;
-      const transfer = transfers.value.find((item) => item.id === transferId);
-      if (!transfer) {
-        void refresh();
-        return;
-      }
-      transfer.status = status;
-      transfer.speedBytesPerSecond = 0;
-      transfer.remainingSeconds = 0;
-      if (status === "completed") {
-        transfer.progress = 1;
-        transfer.completedAt = new Date().toISOString();
-      }
-    };
+  function schedule() {
+    if (!ready() || scheduled) return;
+    scheduled = window.setTimeout(() => {scheduled=0; void refresh();},140);
   }
-
-  const onTransferCompleted = applyTerminalStatus("completed");
-  const onTransferCancelled = applyTerminalStatus("cancelled");
-  const onTransferFailed = applyTerminalStatus("failed");
-  const onSocketConnected = () => void refresh();
-
-  function bindSocketListeners() {
-    wsClient.on("transfer.progress", applyProgress);
-    wsClient.on("transfer.download_progress", applyProgress);
-    wsClient.on("transfer.created", onSocketConnected);
-    wsClient.on("transfer.completed", onTransferCompleted);
-    wsClient.on("transfer.cancelled", onTransferCancelled);
-    wsClient.on("transfer.failed", onTransferFailed);
-    wsClient.on("connected", onSocketConnected);
-  }
-
-  function unbindSocketListeners() {
-    wsClient.off("transfer.progress", applyProgress);
-    wsClient.off("transfer.download_progress", applyProgress);
-    wsClient.off("transfer.created", onSocketConnected);
-    wsClient.off("transfer.completed", onTransferCompleted);
-    wsClient.off("transfer.cancelled", onTransferCancelled);
-    wsClient.off("transfer.failed", onTransferFailed);
-    wsClient.off("connected", onSocketConnected);
-  }
-
-  const currentTransfer = computed(() =>
-    transfers.value.find((transfer) =>
-      ["transferring", "verifying", "waiting", "requesting", "awaiting_acceptance", "accepted", "paused"].includes(transfer.status)
-    ) ?? transfers.value[0] ?? null
-  );
-
-  function stopPolling() {
-    if (pollTimer !== null) {
-      window.clearInterval(pollTimer);
-      pollTimer = null;
-    }
-  }
-
   async function refresh() {
     const token = sessionToken.value;
-    if (!token || !isApproved.value) {
-      transfers.value = [];
-      return;
-    }
-
+    if (!token || !ready()) return;
+    if (loading.value) { queue = true; return; }
+    const sequence = generation;
+    const started = tick;
     loading.value = true;
     try {
       const response = await getMyTransfers(token);
-      const incoming = Array.isArray(response.transfers)
-        ? response.transfers as TransferTask[]
-        : [];
-      const liveById = new Map(transfers.value.map((transfer) => [transfer.id, transfer]));
-      transfers.value = incoming.map((snapshot) => {
-        const live = liveById.get(snapshot.id);
-        if (!live || ["completed", "cancelled", "failed", "rejected", "expired"].includes(snapshot.status)) {
-          return snapshot;
-        }
-        return {
-          ...snapshot,
-          progress: Math.max(snapshot.progress, live.progress),
-          transferredBytes: Math.max(snapshot.transferredBytes, live.transferredBytes),
-          speedBytesPerSecond: live.speedBytesPerSecond || snapshot.speedBytesPerSecond,
-          remainingSeconds: live.remainingSeconds ?? snapshot.remainingSeconds,
-          status: live.status === "paused" ? "paused" : snapshot.status,
-        };
-      });
-      error.value = null;
+      if (sequence !== generation) return;
+      if (!Array.isArray(response.transfers)) throw new Error(t("mobile.loadStatusFailed"));
+      const current = new Map(transfers.value.map(row => [row.id,row]));
+      const list = (response.transfers as TransferTask[]).map(row =>
+        mergeBrowserTransfer(row,current.get(row.id),(versions.get(row.id) ?? 0) > started));
+      transfers.value = list.sort((a,b) => asTimestamp(b.createdAt) - asTimestamp(a.createdAt));
+      const ids = new Set(list.map(row => row.id));
+      for (const id of versions.keys()) if (!ids.has(id)) versions.delete(id);
+      meter.retain(list);
+      error.value = "";
     } catch (reason) {
-      error.value = reason instanceof Error ? reason.message : t("mobile.loadStatusFailed");
+      if (sequence === generation) error.value = reason instanceof Error ? reason.message : t("mobile.loadStatusFailed");
     } finally {
-      loading.value = false;
+      if (sequence === generation) {
+        loading.value = false;
+        loaded.value = true;
+        if (queue) { queue=false; schedule(); }
+      }
     }
   }
-
-  async function runAction(action: (token: string) => Promise<unknown>) {
-    const token = sessionToken.value;
-    if (!token || !isApproved.value) {
-      error.value = t("mobile.notAuthorized");
+  function find(message:WsMessage) {
+    if (!ready()) return;
+    const id = message.payload?.transferId;
+    if (typeof id !== "string") return;
+    const row = transfers.value.find(item=>item.id===id);
+    if (!row) {schedule();return;}
+    return row;
+  }
+  function apply(row:TransferTask, patch:Partial<TransferTask>) {
+    Object.assign(row,patch);
+    versions.set(row.id,++tick);
+  }
+  function progress(message: WsMessage) {
+    const row=find(message);
+    if (!row || !isActiveTask(row) || row.status==="paused" || row.status==="verifying") return;
+    const data = message.payload!;
+    if (message.type==="transfer.download_progress") {
+      const patch=meter.update(row,data as unknown as DownloadSample);
+      if (patch) apply(row,patch);
       return;
     }
+    const bytes = typeof data.transferredBytes==="number" ? data.transferredBytes
+      : typeof data.progress==="number" ? row.totalBytes * data.progress / 100 : 0;
+    if (!Number.isFinite(bytes) || bytes<row.transferredBytes) return;
+    const done = Math.min(bytes,row.totalBytes);
+    apply(row,{status:"transferring",transferredBytes:done,progress:row.totalBytes ? done/row.totalBytes : 0,
+      speedBytesPerSecond:Math.max(0,Number(data.speedBytesPerSecond)||0),
+      remainingSeconds:typeof data.remainingSeconds==="number" ? data.remainingSeconds : undefined});
+  }
+  const status = (next: TransferStatus) => (message: WsMessage) => {
+    const row=find(message);
+    if (!row) return;
+    if (!isActiveTask(row)) { if (next==="transferring" && row.status==="failed") schedule(); return; }
+    if (next==="transferring" && row.status==="paused" && message.type!=="transfer.resumed") return;
+    if (row.direction==="relay" && message.type==="transfer.download_started") {
+      row.relayStage="downloading_to_target"; row.transferredBytes=0;row.progress=0;
+    }
+    apply(row,{status:next,speedBytesPerSecond:0,remainingSeconds:undefined,
+      ...(next==="completed" ? {completedAt:new Date().toISOString(),progress:1,transferredBytes:row.totalBytes} : {})});
+    if (!isActiveTask(row)) schedule();
+  };
+  const events:Record<string,(message:WsMessage)=>void> = {
+    "connected":schedule,"transfer.created":schedule,"transfer.requested":schedule,"transfer.deleted":schedule,
+    "transfer.progress":progress,"transfer.download_progress":progress,
+    "transfer.accepted":status("accepted"), "transfer.started":status("transferring"),
+    "transfer.download_started":status("transferring"), "transfer.paused":status("paused"),
+    "transfer.resumed":status("transferring"), "transfer.verifying":status("verifying"),
+    "transfer.completed":status("completed"), "transfer.cancelled":status("cancelled"),
+    "transfer.failed":status("failed"),"transfer.expired":status("expired"),"transfer.rejected":status("rejected"),
+  };
+  async function control(row:TransferTask, action:"pause"|"resume"|"cancel") {
+    const token=sessionToken.value;
+    if (!token || !ready() || busy.value || !isActiveTask(row)) return;
+    const sequence=generation;
+    const local=activeSend.value?.id===row.id ? activeSend.value : null;
+    busy.value=row.id;
+    actionError.value="";
     try {
-      await action(token);
-      await refresh();
+      if (action==="pause") await pauseTransferApi(row.id,token);
+      else if (action==="resume") {
+        // Only the live sender has the original File handles needed to resume.
+        if (!local?.canResume) throw new Error(t("history.originalTab"));
+        void local.resume();
+      } else if (local) await local.cancel();
+      else await cancelTransferApi(row.id,token);
+      if (sequence===generation) await refresh();
     } catch (reason) {
-      error.value = reason instanceof Error ? reason.message : t("mobile.transferOperationFailed");
+      if (sequence===generation) actionError.value=reason instanceof Error ? reason.message : t("mobile.transferOperationFailed");
+    } finally {
+      if (sequence===generation) busy.value="";
     }
   }
-
-  async function pause(transferId: string) {
-    await runAction((token) => pauseTransferApi(transferId, token));
-  }
-
-  async function resume(transferId: string) {
-    await runAction((token) => resumeTransferApi(transferId, token));
-  }
-
-  async function cancel(transferId: string) {
-    await runAction((token) => cancelTransferApi(transferId, token));
-  }
-
-  watch(
-    [sessionToken, isApproved],
-    ([token, approved]) => {
-      stopPolling();
-      unbindSocketListeners();
-      if (!token || !approved) {
-        transfers.value = [];
-        return;
-      }
-      void refresh();
-      bindSocketListeners();
-      pollTimer = window.setInterval(() => void refresh(), 2500);
-    },
-    { immediate: true }
-  );
-
+  const active = computed(()=>transfers.value.filter(isActiveTask));
+  const interval = window.setInterval(() => {
+    if (ready() && !loading.value && (active.value.length || error.value || wsClient.getState()!=="open")) void refresh();
+  },4000);
+  document.addEventListener("visibilitychange",schedule);
+  for (const [name, handler] of Object.entries(events)) wsClient.on(name,handler);
+  watch([sessionToken,isApproved], () => {
+    ++generation;
+    queue=false;loading.value=false;loaded.value=false;busy.value="";
+    transfers.value=[];versions.clear();meter.retain([]);
+    error.value="";actionError.value="";
+    void refresh();
+  },{immediate:true});
   onUnmounted(() => {
-    stopPolling();
-    unbindSocketListeners();
+    disposed=true;generation++;
+    window.clearInterval(interval);window.clearTimeout(scheduled);
+    document.removeEventListener("visibilitychange",schedule);
+    for (const [name, handler] of Object.entries(events)) wsClient.off(name,handler);
   });
-
-  return {
-    transfers,
-    currentTransfer,
-    loading,
-    error,
-    refresh,
-    pause,
-    resume,
-    cancel,
-  };
+  return { transfers, active, error, loading, loaded, busy, actionError, control, refresh, activeSend };
 }

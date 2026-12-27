@@ -1,3 +1,4 @@
+import { displayType } from "@/utils/deviceProfile";
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import type { Device } from "../types";
@@ -33,21 +34,25 @@ export const useDevicesStore = defineStore("devices", () => {
     deviceId?: string;
     device_id?: string;
     device_type?: Device["deviceType"];
+    approved_until?: string;
   };
 
   function normalizeDevice(payload: DeviceEventPayload, defaults: Partial<Device> = {}): Device | null {
     const id = payload.id ?? payload.deviceId ?? payload.device_id;
     if (!id) return null;
+    const previous = devices.value.find(row => row.id === id);
+    const platform = payload.platform || previous?.platform || defaults.platform || "web";
 
     return {
       id,
-      name: payload.name ?? defaults.name ?? t("device.newDevice"),
-      platform: payload.platform ?? defaults.platform ?? "web",
-      deviceType: payload.deviceType ?? payload.device_type ?? defaults.deviceType ?? "phone",
-      ip: payload.ip ?? defaults.ip ?? "",
+      name: payload.name ?? defaults.name ?? previous?.name ?? t("device.newDevice"),
+      platform,
+      deviceType: displayType(payload.deviceType ?? payload.device_type ?? previous?.deviceType ?? defaults.deviceType, platform),
+      approvedUntil: payload.approvedUntil ?? payload.approved_until ?? defaults.approvedUntil ?? previous?.approvedUntil,
+      ip: payload.ip ?? defaults.ip ?? previous?.ip ?? "",
       online: payload.online ?? defaults.online ?? true,
-      approved: payload.approved ?? defaults.approved ?? false,
-      trusted: payload.trusted ?? defaults.trusted ?? false,
+      approved: payload.approved ?? defaults.approved ?? previous?.approved ?? false,
+      trusted: payload.trusted ?? defaults.trusted ?? previous?.trusted ?? false,
       lastSeenAt: payload.lastSeenAt ?? defaults.lastSeenAt ?? new Date().toISOString(),
     };
   }
@@ -215,7 +220,7 @@ export const useDevicesStore = defineStore("devices", () => {
   }
 
   function setDevices(nextDevices: Device[]) {
-    devices.value = nextDevices;
+    devices.value = nextDevices.map(device => ({ ...device, deviceType: displayType(device.deviceType, device.platform) }));
     reconcilePendingApprovals(nextDevices);
     clearInvalidSelection();
   }

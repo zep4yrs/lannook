@@ -1,32 +1,31 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, inject } from "vue";
+import { platformLabel } from "@/utils/format";
+import { ref, computed, onMounted, onUnmounted, inject, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import FirstLaunchGuide from "@/components/onboarding/FirstLaunchGuide.vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
-  Radar,
-  UploadCloud,
-  Check,
-  X,
-  FileText,
-  FileImage,
-  FileArchive,
-  Smartphone,
-  Laptop,
-  Monitor,
-  Tablet,
-  Loader,
+  Radar, Check, X, ArrowRight, ArrowLeftRight, Clock3, FolderPlus,
+  Send, QrCode, Plus, Network, ArrowUpRight, CheckCircle2,
+  AlertCircle, MonitorSmartphone, ChevronRight, Wifi, FilePlus2,
 } from "lucide-vue-next";
+import { activeMembers, deliverable } from "@/utils/dispatch";
+import ParcelArt from "@/components/common/ParcelArt.vue";
+import DeviceArt from "@/components/common/DeviceArt.vue";
+import FileMark from "@/components/common/FileMark.vue";
+import DispatchBoard from "@/components/transfer/DispatchBoard.vue";
+import { isOutgoingInvitation } from "@/utils/transferState";
 import { useDevicesStore } from "@/stores/devices";
 import { useAppStore } from "@/stores/app";
 import { useSettingsStore } from "@/stores/settings";
 import { useTransfersStore } from "@/stores/transfers";
-import { getFileMetadata, isTauri, pickFiles } from "@/services/tauri";
+import { getFileMetadata, isTauri, pickFiles, sendFilesToDevices } from "@/services/tauri";
 import { formatRelativeTime, formatBytes } from "@/utils/format";
 import { openConnectPanelKey } from "@/composables/useConnectPanel";
 import type { Device } from "@/types";
 import { useLocale } from "@/i18n";
 import { elasticPop, useListEnter } from "@/utils/motion";
-import EmptyState from "@/components/ui/EmptyState.vue";
 import AppButton from "@/components/ui/AppButton.vue";
 import Skeleton from "@/components/ui/Skeleton.vue";
 
@@ -40,14 +39,56 @@ const { t, locale } = useLocale();
 const openConnectPanel = inject(openConnectPanelKey, () => {});
 
 const selectedDevice = computed(() => devicesStore.selectedDevice);
+const multiple = ref(false);
+const selectedIds = ref<string[]>([]);
+const available = computed(() => devicesStore.devices.filter(deliverable));
+const deviceById = (id: string) => devicesStore.devices.find(row => row.id === id);
+const hasMissingTarget = computed(() => multiple.value && selectedIds.value.some(id => !deliverable(deviceById(id))));
+const allSelected = computed(() => selectedIds.value.length > 0 && available.value.every(row => selectedIds.value.includes(row.id)));
+const marked = (id: string) => multiple.value ? selectedIds.value.includes(id) : selectedDevice.value?.id === id;
+const route = useRoute();
+const router = useRouter();
+const focusedDispatch = ref("");
+watch(() => route.query.dispatch, id => {
+  if (typeof id === "string" && id) {
+    focusedDispatch.value = id;
+    multiple.value = true;
+  }
+}, { immediate:true });
+function leaveBoard(){
+  focusedDispatch.value = "";
+  if (route.query.dispatch) void router.replace({name:"home"});
+}
+const dispatches = computed(() => [...new Set(transfersStore.transfers
+  .filter(task => task.dispatchId && task.direction === "download_from_host")
+  .sort((a,b) => Date.parse(b.createdAt)-Date.parse(a.createdAt)).map(task => task.dispatchId!))]);
+const members = computed(() => activeMembers(transfersStore.transfers, focusedDispatch.value));
+const aiming = ref(false);
+const readyToChoose = computed(() => appStore.serverRunning && available.value.length > 0);
+
+function toggleMode(next: boolean) {
+  if (sendStatus.value !== "idle") return;
+  leaveBoard();
+  if (next && !multiple.value && selectedDevice.value && deliverable(selectedDevice.value)) {
+    selectedIds.value = [selectedDevice.value.id];
+  }
+  if (!next) selectedIds.value = [];
+  multiple.value = next;
+  sendError.value = null;
+}
+
+function selectAvailable() {
+  selectedIds.value = allSelected.value ? [] : available.value.map(row=>row.id);
+}
 
 let unlistenNativeDrop: UnlistenFn | null = null;
+let mounted = true;
 
 onMounted(async () => {
   void devicesStore.fetchDevices();
   if (!isTauri()) return;
 
-  unlistenNativeDrop = await getCurrentWindow().onDragDropEvent((event) => {
+  const off = await getCurrentWindow().onDragDropEvent((event) => {
     if (event.payload.type === "enter" || event.payload.type === "over") {
       isDragging.value = true;
     } else if (event.payload.type === "leave") {
@@ -57,9 +98,12 @@ onMounted(async () => {
       void addPendingFilesFromPaths(event.payload.paths);
     }
   });
+  if (mounted) unlistenNativeDrop = off;
+  else off();
 });
 
 onUnmounted(() => {
+  mounted = false;
   unlistenNativeDrop?.();
   window.removeEventListener("keydown", onGlobalKeydown);
 });
@@ -70,12 +114,14 @@ function canSend(): boolean {
   return (
     sendStatus.value === "idle" &&
     pendingFiles.value.length > 0 &&
-    selectedDevice.value != null &&
-    selectedDevice.value.approved
+    !members.value.length && appStore.serverRunning &&
+    (multiple.value ? selectedIds.value.length >= 2 && !hasMissingTarget.value : deliverable(selectedDevice.value ?? undefined))
   );
 }
 
 function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.repeat || event.isComposing || event.defaultPrevented ||
+      document.querySelector('[role="dialog"],dialog[open]')) return;
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && canSend()) {
     event.preventDefault();
     void handleSend();
@@ -88,22 +134,32 @@ onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
 const pendingFiles = computed(() => transfersStore.pendingFiles);
 
 // Send state
-const sendStatus = ref<"idle" | "waiting" | "sending" | "requested" | "error">("idle");
+const sendStatus = ref<"idle" | "waiting" | "sending">("idle");
 const sendError = ref<string | null>(null);
-// audit-14: remember the pending invitation so it can be withdrawn here
-// instead of forcing a detour to the transfer center.
-const lastRequestedTransferId = ref<string | null>(null);
-const canWithdrawRequest = computed(
-  () => sendStatus.value === "requested" && lastRequestedTransferId.value != null
-);
+const withdrawing = ref<string | null>(null);
+const invitations = computed(() => transfersStore.transfers.filter(task => isOutgoingInvitation(task) && !task.dispatchId));
+const pendingSize = computed(() => formatBytes(pendingFiles.value.reduce((sum, file) => sum + file.size, 0)));
+const nextAction = computed(() => {
+  if (!appStore.serverRunning) return t("desk.startHint");
+  if (members.value.length || multiple.value) return t("flight.manySub");
+  return t("flight.subtitle");
+});
+const chosen = computed(() => {
+  if (multiple.value) {
+    if (hasMissingTarget.value) return t("flight.offline");
+    return selectedIds.value.length < 2 ? t("flight.notEnough") : selectedIds.value.map(peerName).join("、");
+  }
+  return selectedDevice.value && deliverable(selectedDevice.value)
+    ? t("flight.selected", {name:selectedDevice.value.name}) : t("flight.noTargets");
+});
 
-async function withdrawRequest() {
-  const id = lastRequestedTransferId.value;
-  if (!id) return;
-  await transfersStore.cancelTransfer(id);
-  lastRequestedTransferId.value = null;
-  sendStatus.value = "idle";
-  appStore.pushToast("info", t("home.requestWithdrawn"));
+async function withdrawRequest(id: string) {
+  if (withdrawing.value || !transfersStore.transfers.some(task=>task.id === id && isOutgoingInvitation(task))) return;
+  withdrawing.value = id;
+  try {
+    if (await transfersStore.cancelTransfer(id)) appStore.pushToast("info",t("home.requestWithdrawn"));
+    await transfersStore.fetchTransfers();
+  } finally { withdrawing.value = null; }
 }
 
 // Drag state
@@ -114,19 +170,22 @@ interface RecentTransferRow {
   id: string;
   fileName: string;
   fileCount: number;
-  route: string;
+  src: string;
+  dest: string;
+  progress: number;
   time: string;
   size: string;
   status: string;
 }
 
 function peerName(id: string): string {
-  if (id === "local") return t("device.thisDevice");
+  if (id === "local") return t("flight.host");
   return devicesStore.devices.find((d) => d.id === id)?.name ?? id;
 }
 
 function statusLabel(status: string): string {
   const map: Record<string, string> = {
+    pending: t("transfer.status.waiting"),
     waiting: t("transfer.status.waiting"),
     requesting: t("transfer.status.requesting"),
     awaiting_acceptance: t("transfer.status.awaitingAcceptance"),
@@ -168,7 +227,9 @@ const recentTransfers = computed<RecentTransferRow[]>(() => {
       id: transfer.id,
       fileName: transfer.files[0]?.name ?? t("home.fileName"),
       fileCount: transfer.files.length,
-      route: `${peerName(transfer.sourceDeviceId)} → ${peerName(transfer.targetDeviceId)}`,
+      src: peerName(transfer.sourceDeviceId),
+      dest: peerName(transfer.targetDeviceId),
+      progress: transfer.progress,
       time: formatRelativeTime(transfer.completedAt ?? transfer.createdAt),
       size: formatBytes(transfer.totalBytes),
       status: transfer.status,
@@ -188,26 +249,12 @@ useListEnter(
   () => recentTableRef.value?.querySelectorAll(".recent-row:not(.recent-row--header)")
 );
 
-function getDeviceIcon(device: Device) {
-  switch (device.deviceType) {
-    case "phone":
-      return Smartphone;
-    case "laptop":
-      return Laptop;
-    case "tablet":
-      return Tablet;
-    default:
-      return Monitor;
-  }
-}
-
-function getFileIcon(name: string) {
-  if (/\.(png|jpg|jpeg|gif|svg|webp|fig)$/i.test(name)) return FileImage;
-  if (/\.(zip|rar|7z|tar|gz)$/i.test(name)) return FileArchive;
-  return FileText;
-}
-
 function selectDevice(device: Device) {
+  if (sendStatus.value !== "idle") return;
+  if (multiple.value && selectedIds.value.includes(device.id)) {
+    selectedIds.value = selectedIds.value.filter(id => id !== device.id);
+    return;
+  }
   if (!device.approved) {
     appStore.pushToast(
       "warning",
@@ -224,7 +271,8 @@ function selectDevice(device: Device) {
     );
     return;
   }
-  devicesStore.selectDevice(device.id);
+  if (multiple.value) selectedIds.value = [...selectedIds.value,device.id];
+  else devicesStore.selectDevice(device.id);
 }
 
 function getErrorMessage(error: unknown): string {
@@ -277,7 +325,11 @@ const fileInputRef = ref<HTMLInputElement | null>(null);
 
 async function openFilePicker() {
   if (isTauri()) {
-    addPendingFiles(await pickFiles());
+    try {
+      addPendingFiles(await pickFiles());
+    } catch {
+      appStore.pushToast("error", t("home.readFileFailed"), t("home.readFileFailedDescription"));
+    }
     return;
   }
   fileInputRef.value?.click();
@@ -300,7 +352,20 @@ function onFileInputChange(e: Event) {
 type PendingFileInput = { name: string; size: number; path?: string };
 
 function addPendingFiles(files: PendingFileInput[]) {
-  transfersStore.addPendingFiles(filterOversized(files));
+  sendError.value = null;
+  const accepted = filterOversized(files);
+  const known = new Set(pendingFiles.value.map(file=>file.path).filter(Boolean));
+  const unique = accepted.filter(file=>{
+    if (!file.path) return true;
+    if (known.has(file.path)) return false;
+    known.add(file.path);
+    return true;
+  });
+  if (unique.length) leaveBoard();
+  transfersStore.addPendingFiles(unique);
+  if (unique.length < accepted.length) {
+    appStore.pushToast("info", t("desk.duplicate", { count:accepted.length - unique.length }));
+  }
 }
 
 async function addPendingFilesFromPaths(paths: string[]) {
@@ -337,783 +402,361 @@ function filterOversized(files: PendingFileInput[]): PendingFileInput[] {
 }
 
 async function handleSend() {
-  const targetDevice = selectedDevice.value;
-  if (pendingFiles.value.length === 0 || !targetDevice) return;
-
-  sendStatus.value = "waiting";
+  if (!canSend()) return;
+  const targets = multiple.value ? selectedIds.value.slice() : [selectedDevice.value!.id];
+  const batch = pendingFiles.value.slice();
+  sendStatus.value = "sending";
   sendError.value = null;
-
   try {
-    if (!targetDevice.approved) {
-      throw new Error(t("home.deviceNotAuthorizedDescription", { name: targetDevice.name }));
-    }
-    if (!targetDevice.online) {
-      throw new Error(t("home.deviceOfflineDescription", { name: targetDevice.name }));
-    }
-
-    // In Tauri mode, use real file paths
-    if (isTauri()) {
-      const filePaths = pendingFiles.value
-        .map((f) => f.path)
-        .filter((p): p is string => p != null);
-
-      if (filePaths.length === 0) {
-        throw new Error(t("home.noFilePaths"));
+    if (!isTauri()) throw new Error(t("home.browserCannotRead"));
+    const paths = batch.map(file=>file.path).filter((item): item is string=>Boolean(item));
+    if (paths.length !== batch.length) throw new Error(t("home.noFilePaths"));
+    if (targets.length > 1) {
+      const result = await sendFilesToDevices(paths,targets);
+      if (!result.dispatchId || result.members?.length !== targets.length || !result.members.every(row=>row.success)) {
+        throw new Error(t("flight.limit"));
       }
-
-      sendStatus.value = "sending";
-      const result = await transfersStore.sendFiles(filePaths, targetDevice.id);
-      lastRequestedTransferId.value = result.transferId;
-      sendStatus.value = "requested";
-
-      // The phone downloads only after its user accepts this invitation.
-      transfersStore.clearPendingFiles();
-      void transfersStore.fetchTransfers();
-      appStore.pushToast(
-        "success",
-        t("home.receiveRequestSent"),
-        t("home.confirmOnTarget", { name: targetDevice.name })
-      );
-
-      // The request is now visible in the transfer list; reset the composer.
-      setTimeout(() => {
-        sendStatus.value = "idle";
-      }, 3000);
+      focusedDispatch.value = result.dispatchId;
+      selectedIds.value = [];
     } else {
-      throw new Error(t("home.browserCannotRead"));
+      await transfersStore.sendFiles(paths,targets[0]);
     }
-  } catch (err: unknown) {
+    const sent = new Set(batch.map(item=>item.id));
+    transfersStore.pendingFiles = pendingFiles.value.filter(item=>!sent.has(item.id));
+    await transfersStore.fetchTransfers();
+    if (pendingFiles.value.length) leaveBoard();
+  } catch (error: unknown) {
+    sendError.value = getErrorMessage(error);
+    appStore.pushToast("error",t("home.sendFailedTitle"),sendError.value);
+  } finally {
     sendStatus.value = "idle";
-    sendError.value = getErrorMessage(err);
-    appStore.pushToast("error", t("home.sendFailedTitle"), sendError.value);
   }
 }
 
 const sendBtnLabel = computed(() => {
-  switch (sendStatus.value) {
-    case "waiting":
-      return t("home.waitingToReceive");
-    case "sending":
-      return t("home.sending");
-    case "requested":
-      return t("home.requestSent");
-    default:
-      return t("home.sendCount", { count: pendingFiles.value.length });
-  }
+  if (sendStatus.value!=="idle") return t("home.sending");
+  if (multiple.value) return selectedIds.value.length > 1
+    ? t("flight.send",{count:selectedIds.value.length}) : t("flight.multiple");
+  return t("home.sendCount",{count:pendingFiles.value.length});
 });
 </script>
 
 <template>
-  <div class="home-page">
-    <!-- Title Section -->
+  <div class="home-page" @dragleave.self="onDragLeave" @dragover="onDragOver" @drop.stop="onDrop">
     <header class="page-header">
-      <div class="header-left">
-        <h1 class="page-title">{{ t("home.title") }}</h1>
-        <p class="page-subtitle">{{ t("home.subtitle") }}</p>
+      <div>
+        <h1>{{ t("home.title") }}</h1>
+        <p>{{ nextAction }}</p>
       </div>
-      <a class="header-link" href="#" @click.prevent="openConnectPanel">{{ t("home.connectionAddress") }}</a>
+      <div class="mode" role="group" :aria-label="t('flight.mode')" :class="{multi:multiple}">
+        <button type="button" :aria-pressed="!multiple" @click="toggleMode(false)">
+          <MonitorSmartphone :size="16" />{{ t("flight.single") }}
+        </button>
+        <button type="button" :aria-pressed="multiple" @click="toggleMode(true)">
+          <Network :size="16" />{{ t("flight.many") }}
+        </button>
+      </div>
     </header>
 
-    <!-- Content Card -->
-    <div class="content-card">
-      <!-- Nearby Devices -->
-      <section class="devices-section">
-        <div class="section-header">
-          <Radar :size="16" class="section-icon" />
-          <span class="section-title">{{ t("home.nearbyDevices") }}</span>
-        </div>
+    <FirstLaunchGuide v-if="isTauri()" @select="openFilePicker" @connect="openConnectPanel" />
 
-        <div class="device-table">
-          <div class="device-row device-row--header">
-            <span></span>
-            <span>{{ t("home.deviceName") }}</span>
-            <span>{{ t("home.platform") }}</span>
-            <span>{{ t("home.status") }}</span>
+    <div v-if="invitations.length" class="desk-requests">
+      <TransitionGroup name="invite">
+        <div v-for="task in invitations" :key="task.id" class="desk-request">
+          <div class="live-dot"><Clock3 :size="19" aria-hidden="true"/></div>
+          <div class="request-copy">
+            <strong>{{ t("desk.awaiting", {name:peerName(task.targetDeviceId)}) }}</strong>
+            <small>{{ task.files[0]?.name }} · {{ t("desk.fileCount", {count:task.files.length}) }} · {{ formatBytes(task.totalBytes) }}</small>
           </div>
-          <div
-            v-for="device in devicesStore.devices"
-            :key="device.id"
-            class="device-row"
-            role="button"
-            tabindex="0"
-            :aria-pressed="devicesStore.selectedDeviceId === device.id"
-            :aria-label="device.name"
-            :class="{
-              'device-row--selected': devicesStore.selectedDeviceId === device.id,
-              'device-row--offline': !device.online,
-              'device-row--unapproved': !device.approved,
-            }"
-            @click="selectDevice(device)"
-            @keydown.enter.prevent="selectDevice(device)"
-            @keydown.space.prevent="selectDevice(device)"
-          >
-            <span class="device-check">
-              <Check
-                v-if="devicesStore.selectedDeviceId === device.id"
-                :size="14"
-              />
-            </span>
-            <span class="device-name">
-              <component :is="getDeviceIcon(device)" :size="15" class="device-type-icon" />
-              {{ device.name }}
-            </span>
-            <span class="device-platform">{{ device.platform }}</span>
-            <span class="device-status">
-              <span
-                class="status-dot"
-                :class="device.online && device.approved ? 'status-dot--online' : 'status-dot--offline'"
-              ></span>
-              {{ !device.approved ? t("home.unapproved") : device.online ? t("home.online") : t("home.offline") }}
-            </span>
-          </div>
-          <!-- audit-1: guide first-time users instead of rendering a bare table -->
-          <EmptyState
-            v-if="devicesStore.devices.length === 0"
-            :loading="devicesStore.isLoading"
-            :title="devicesStore.isLoading ? t('home.nearbyDevices') : t('home.noDevicesTitle')"
-            :description="devicesStore.isLoading ? undefined : t('home.noDevicesDesc')"
-            class="devices-empty"
-          >
-            <template #icon><Radar :size="22" /></template>
-            <template #action>
-              <AppButton variant="primary" @click="openConnectPanel">
-                {{ t("app.connectDevice") }}
-              </AppButton>
-            </template>
-          </EmptyState>
+          <AppButton size="sm" variant="secondary" :loading="withdrawing===task.id" :disabled="!!withdrawing"
+            @click="withdrawRequest(task.id)">{{ t("home.withdrawRequest") }}</AppButton>
         </div>
-      </section>
-
-      <!-- File Drop Zone (audit-27: the whole zone is now clickable) -->
-      <section
-        ref="dropZoneRef"
-        class="drop-zone"
-        :class="{ 'drop-zone--active': isDragging }"
-        role="button"
-        tabindex="0"
-        :aria-label="t('home.chooseFile')"
-        @click="openFilePicker"
-        @keydown.enter.prevent="openFilePicker"
-        @keydown.space.prevent="openFilePicker"
-        @dragenter="onDragEnter"
-        @dragover="onDragOver"
-        @dragleave="onDragLeave"
-        @drop="onDrop"
-      >
-        <UploadCloud :size="32" class="drop-zone-icon" />
-        <p class="drop-zone-text">
-          {{ t("home.dropTo") }}
-          <strong>{{ selectedDevice?.name ?? t("home.noDeviceSelected") }}</strong>
-        </p>
-        <p class="drop-zone-hint">{{ t("home.supportedFiles") }}</p>
-        <button class="drop-zone-link" @click.stop="openFilePicker">{{ t("home.chooseFile") }}</button>
-      </section>
-
-      <!-- File Tray -->
-      <section v-if="pendingFiles.length > 0" class="file-tray">
-        <div class="file-tray-header">
-          <span class="file-tray-title">{{ t("home.pendingFiles") }}</span>
-          <span class="file-tray-count">{{ pendingFiles.length }}</span>
-        </div>
-        <div class="file-list">
-          <div v-for="file in pendingFiles" :key="file.id" class="file-item">
-            <component :is="getFileIcon(file.name)" :size="16" class="file-icon" />
-            <span class="file-name">{{ file.name }}</span>
-            <span class="file-size">{{ formatSize(file.size) }}</span>
-            <!-- audit-8: the "preview" eye button was an unfinished stub that
-                 only toasted "under development"; it is hidden until real
-                 preview support ships. -->
-            <button class="file-action file-action--remove" :title="t('home.remove')" @click="removePendingFile(file.id)">
-              <X :size="14" />
-            </button>
-          </div>
-        </div>
-        <p v-if="sendError" class="send-error">{{ sendError }}</p>
-        <div class="send-actions">
-          <button
-            class="send-btn"
-            :class="{
-              'send-btn--sending': sendStatus === 'waiting' || sendStatus === 'sending',
-              'send-btn--done': sendStatus === 'requested',
-            }"
-            :disabled="sendStatus !== 'idle' || !selectedDevice || !selectedDevice.approved"
-            @click="handleSend"
-          >
-            <Loader v-if="sendStatus === 'waiting' || sendStatus === 'sending'" :size="14" class="spin" />
-            {{ sendBtnLabel }}
-          </button>
-          <!-- audit-14: withdraw the pending invitation without leaving Home -->
-          <button
-            v-if="canWithdrawRequest"
-            class="withdraw-btn"
-            type="button"
-            @click="withdrawRequest"
-          >
-            {{ t("home.withdrawRequest") }}
-          </button>
-        </div>
-      </section>
-
-      <!-- Divider -->
-      <hr class="divider" />
-
-      <!-- Recent Transfers -->
-      <section class="recent-section">
-        <div class="section-header">
-          <span class="section-title">{{ t("home.recentTransfers") }}</span>
-        </div>
-        <!-- This section is hydrated from the transfer store, which only
-             resolves on the desktop shell: show placeholder rows instead of
-             claiming "no transfers" before the first fetch lands. -->
-        <div v-if="transfersStore.isLoading" class="recent-table recent-table--skeleton" aria-busy="true">
-          <div v-for="row in 2" :key="row" class="recent-row recent-row--skeleton" aria-hidden="true">
-            <Skeleton width="100%" height="10px" />
-            <Skeleton width="100%" height="10px" />
-            <Skeleton width="70%" height="10px" />
-            <Skeleton width="70%" height="10px" />
-            <Skeleton width="50%" height="18px" />
-          </div>
-          <span class="recent-sr">{{ t("home.noTransfers") }}</span>
-        </div>
-        <div v-else ref="recentTableRef" class="recent-table">
-          <div class="recent-row recent-row--header">
-            <span>{{ t("home.fileName") }}</span>
-            <span>{{ t("home.sourceTarget") }}</span>
-            <span>{{ t("home.time") }}</span>
-            <span>{{ t("home.size") }}</span>
-            <span>{{ t("home.status") }}</span>
-          </div>
-          <div v-for="item in recentTransfers" :key="item.id" class="recent-row">
-            <span class="recent-filename">
-              {{ item.fileName }}
-              <!-- audit-23: surface batch transfers instead of showing only the first name -->
-              <span v-if="item.fileCount > 1" class="more-files">{{ t("home.moreFiles", { count: item.fileCount }) }}</span>
-            </span>
-            <span class="recent-target">{{ item.route }}</span>
-            <span class="recent-time">{{ item.time }}</span>
-            <span class="recent-size">{{ item.size }}</span>
-            <span class="recent-status">
-              <span class="badge" :class="statusBadgeClass(item.status)">
-                {{ statusLabel(item.status) }}
-              </span>
-            </span>
-          </div>
-          <div v-if="recentTransfers.length === 0" class="recent-empty">
-            {{ t("home.noTransfers") }}
-          </div>
-        </div>
-      </section>
+      </TransitionGroup>
     </div>
 
-    <!-- Hidden file input for file selection -->
-    <input
-      ref="fileInputRef"
-      type="file"
-      multiple
-      style="display: none"
-      @change="onFileInputChange"
-    />
+    <div class="content-card">
+      <Transition name="surface" mode="out-in">
+        <DispatchBoard v-if="members.length" :tasks="members" :pending="withdrawing"
+          @withdraw="withdrawRequest" @back="leaveBoard" />
+        <div v-else class="send-desk">
+          <section class="devices-section">
+            <header class="section-header">
+              <Radar :size="18" class="section-icon"/>
+              <h2>{{ t("home.nearbyDevices") }}</h2>
+              <span v-if="!multiple && available.length" class="meta">{{ t("flight.available",{count:available.length}) }}</span>
+              <button v-else-if="multiple && (available.length || selectedIds.length)" type="button" class="plain-btn"
+                @click="selectAvailable">{{ t(allSelected?'flight.none':'flight.all') }}</button>
+            </header>
+            <div class="device-table">
+              <button v-for="device in devicesStore.devices" :key="device.id" type="button" class="device-row"
+                :aria-pressed="marked(device.id)" :aria-label="device.name"
+                :class="{ 'device-row--selected':marked(device.id), 'device-row--offline':!deliverable(device) }"
+                :disabled="sendStatus!=='idle'" @click="selectDevice(device)">
+                <DeviceArt :type="device.deviceType" :platform="device.platform" :offline="!deliverable(device)"/>
+                <span class="device-content">
+                  <strong :title="device.name">{{ device.name }}</strong>
+                  <small><i class="status-dot" />{{ platformLabel(device.platform) }} · {{ !device.approved ? t("home.unapproved") : device.online ? t("home.online") : t("home.offline") }}</small>
+                </span>
+                <span class="device-check" :class="{square: multiple}">
+                  <Check v-if="marked(device.id)" :size="12" :stroke-width="3" />
+                </span>
+              </button>
+              <div v-if="!devicesStore.devices.length" class="pair-intro">
+                <template v-if="devicesStore.isLoading"><Skeleton v-for="i in 3" :key="i" width="100%" height="48px"/></template>
+                <template v-else>
+                  <div class="pair-orbit"><QrCode :size="26"/></div>
+                  <strong>{{ t(appStore.serverRunning?'flight.newClient':'desk.serviceOff') }}</strong>
+                  <p>{{ t(appStore.serverRunning?'flight.newHint':'desk.startSteps') }}</p>
+                </template>
+              </div>
+            </div>
+            <AppButton class="pair-action" variant="secondary" v-if="appStore.serverRunning" @click="openConnectPanel">
+              <QrCode :size="16"/>{{ t("home.connectionAddress") }}
+            </AppButton>
+            <AppButton class="pair-action" v-else @click="appStore.startServer"><Wifi :size="16"/>{{ t("app.startService") }}</AppButton>
+          </section>
+          <section class="composer" :class="{ 'is-dragging':isDragging, 'has-files':pendingFiles.length }">
+            <header v-if="pendingFiles.length" class="section-header">
+              <FolderPlus :size="17" class="section-icon"/>
+              <h2>{{ t("home.pendingFiles") }}</h2>
+              <span>{{ t("desk.fileCount",{count:pendingFiles.length}) }} · {{ pendingSize }}</span>
+              <button class="plain-btn" type="button" :disabled="sendStatus!=='idle'" @click="transfersStore.clearPendingFiles();sendError=null">{{ t('flight.clear') }}</button>
+            </header>
+            <button type="button" ref="dropZoneRef" class="drop-zone" :class="{ 'drop-zone--compact':pendingFiles.length }"
+              :aria-label="t(pendingFiles.length ? 'desk.add' : 'mobile.chooseFiles')" @click="openFilePicker" @mouseenter="aiming=true" @mouseleave="aiming=false"
+              @focus="aiming=true" @blur="aiming=false" @dragenter="onDragEnter" @dragleave="onDragLeave">
+              <template v-if="!pendingFiles.length">
+                <ParcelArt :active="aiming || isDragging"/>
+                <strong>{{ t(isDragging?'flight.drop':'flight.picker') }}</strong>
+                <span class="file-hint">{{ t(readyToChoose?'flight.sub':'flight.empty') }}</span>
+                <span class="choose-files"><FilePlus2 :size="16"/>{{ t("mobile.chooseFiles") }}</span>
+              </template>
+              <template v-else><Plus :size="16" />{{ t(isDragging?'flight.drop':'desk.add') }}</template>
+            </button>
+            <section v-if="pendingFiles.length" class="file-tray">
+              <TransitionGroup name="file" tag="div" class="file-list">
+                <div v-for="file in pendingFiles" :key="file.id" class="file-item">
+                  <FileMark :name="file.name" />
+                  <span class="file-name" :title="file.name">{{ file.name }}</span>
+                  <span class="file-size">{{ formatSize(file.size) }}</span>
+                  <button type="button" class="file-action" :disabled="sendStatus!=='idle'"
+                    :aria-label="t('batch.remove',{name:file.name})" :title="t('home.remove')" @click="removePendingFile(file.id)">
+                    <X :size="15"/>
+                  </button>
+                </div>
+              </TransitionGroup>
+              <p v-if="sendError" role="alert" class="send-error">{{ sendError }}</p>
+              <div class="send-actions">
+                <span class="destination" role="status" :title="chosen"><ArrowRight :size="15"/><span>{{ chosen }}</span></span>
+                <AppButton :title="t('flight.keys')" :disabled="!canSend()" :loading="sendStatus!=='idle'" @click="handleSend">
+                  <Send :size="15"/>{{ sendBtnLabel }}
+                </AppButton>
+              </div>
+            </section>
+          </section>
+        </div>
+      </Transition>
+    </div>
+
+    <section class="recent-section">
+      <header class="section-header">
+        <ArrowLeftRight :size="17" class="section-icon"/>
+        <h2>{{ t("home.recentTransfers") }}</h2>
+        <button v-if="dispatches.length && !members.length" type="button" class="plain-btn" @click="multiple=true;focusedDispatch=dispatches[0]">
+          <Network :size="14"/>{{ t("flight.last") }}
+        </button>
+        <RouterLink class="desk-all" :to="{name:'transfers'}">{{ t("desk.all") }}<ChevronRight :size="15"/></RouterLink>
+      </header>
+      <div v-if="transfersStore.isLoading" class="recent-table" aria-busy="true">
+        <Skeleton v-for="i in 2" :key="i" width="100%" height="44px" />
+      </div>
+      <div v-else ref="recentTableRef" class="recent-table">
+        <RouterLink v-for="item in recentTransfers" :key="item.id" class="recent-row" :to="{name:'transfers',query:{task:item.id}}">
+          <span class="recent-filename">
+            <FileMark :name="item.fileName" />
+            <span class="file-name" :title="item.fileName">{{ item.fileName }}</span>
+            <small v-if="item.fileCount>1" class="more-files">+{{ item.fileCount-1 }}</small>
+          </span>
+          <span class="recent-target"><span>{{ item.src }}</span><ArrowRight :size="13"/><span>{{ item.dest }}</span></span>
+          <span class="recent-size">{{ item.size }}</span>
+          <span class="recent-status" :class="statusBadgeClass(item.status)">
+            <CheckCircle2 v-if="item.status==='completed'" :size="14"/>
+            <AlertCircle v-else-if="['failed','rejected','cancelled'].includes(item.status)" :size="14"/>
+            <Clock3 v-else :size="14"/>
+            <span>{{ statusLabel(item.status) }}</span>
+            <template v-if="item.status==='transferring'">{{ Math.floor(item.progress*100) }}%</template>
+          </span>
+          <span class="recent-time">{{ item.time }}</span>
+          <ArrowUpRight class="row-arrow" :size="15" />
+        </RouterLink>
+        <div v-if="!recentTransfers.length" class="recent-empty"><Clock3 :size="17"/>{{ t("desk.historyHint") }}</div>
+      </div>
+    </section>
+    <input ref="fileInputRef" type="file" multiple hidden @change="onFileInputChange" />
   </div>
 </template>
 
 <style scoped>
 .home-page {
-  padding: 32px;
-  max-width: var(--content-max-width);
-  margin: 0 auto;
-}
-
-.page-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: 24px;
-}
-
-.page-title {
-  font-size: var(--text-2xl);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text-primary);
-  margin: 0 0 4px;
-  line-height: var(--leading-tight);
-}
-
-.page-subtitle {
-  font-size: var(--text-base);
-  color: var(--color-text-secondary);
-  margin: 0;
-}
-
-.header-link {
-  font-size: var(--text-sm);
-  color: var(--color-text-brand);
-  text-decoration: none;
-  white-space: nowrap;
-  margin-top: 4px;
-}
-
-.header-link:hover {
-  text-decoration: underline;
-}
-
-.content-card {
-  background: var(--color-surface-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
-  padding: 24px;
-}
-
-/* Devices Section */
-.section-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.section-icon {
-  color: var(--color-brand-primary);
-}
-
-.section-title {
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text-primary);
-}
-
-.device-table {
-  margin-bottom: 24px;
-}
-
-.device-row {
-  display: grid;
-  grid-template-columns: 28px 1fr 88px 100px;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: background var(--transition-fast);
-  border-left: 3px solid transparent;
-}
-
-.device-row:hover {
-  background: var(--color-hover);
-}
-
-.device-row--header {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text-tertiary);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
-  cursor: default;
-  border-left: none;
-}
-
-.device-row--header:hover {
-  background: transparent;
-}
-
-.device-row--selected {
-  background: var(--color-selected);
-  border-left-color: var(--color-brand-primary);
-}
-
-.device-row--offline {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.device-row--unapproved {
-  opacity: 0.7;
-  cursor: not-allowed;
-}
-
-.device-check {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-brand-primary);
-}
-
-.device-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-base);
-  color: var(--color-text-primary);
-  font-weight: var(--weight-medium);
-}
-
-.device-type-icon {
-  color: var(--color-text-tertiary);
-  flex-shrink: 0;
-}
-
-.device-platform {
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  text-transform: capitalize;
-}
-
-.device-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-full);
-}
-
-.status-dot--online {
-  background: var(--color-state-success);
-}
-
-.status-dot--offline {
-  background: var(--color-text-tertiary);
-}
-
-
-/* Drop Zone */
-.drop-zone {
-  border: 2px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  padding: 40px 24px;
-  text-align: center;
-  transition: all var(--transition-normal);
-  margin-bottom: 24px;
-}
-
-.drop-zone--active {
-  border-color: var(--color-brand-primary);
-  background: var(--color-selected);
-}
-
-.drop-zone-icon {
-  color: var(--color-text-tertiary);
-  margin-bottom: 12px;
-}
-
-.drop-zone--active .drop-zone-icon {
-  color: var(--color-brand-primary);
-}
-
-.drop-zone-text {
-  font-size: var(--text-base);
-  color: var(--color-text-primary);
-  margin: 0 0 4px;
-}
-
-.drop-zone-hint {
-  font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
-  margin: 0 0 12px;
-}
-
-.drop-zone-link {
-  font-size: var(--text-sm);
-  color: var(--color-text-brand);
-  text-decoration: none;
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 0;
-}
-
-.drop-zone-link:hover {
-  text-decoration: underline;
-}
-
-/* File Tray */
-.file-tray {
-  margin-bottom: 24px;
-}
-
-.file-tray-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.file-tray-title {
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text-primary);
-}
-
-.file-tray-count {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text-inverse);
-  background: var(--color-brand-primary);
-  border-radius: var(--radius-full);
-  padding: 1px 7px;
-  line-height: 1.5;
-}
-
-.file-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 16px;
-}
-
-.file-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: var(--radius-md);
-  background: var(--color-surface-inset);
-}
-
-.file-icon {
-  color: var(--color-text-tertiary);
-  flex-shrink: 0;
-}
-
-.file-name {
-  flex: 1;
-  font-size: var(--text-sm);
-  color: var(--color-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.file-size {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-  white-space: nowrap;
-}
-
-.file-action {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* Fluent icon-button minimum hit target (platform-layout-alignment §2). */
-  width: 28px;
-  height: 28px;
-  border: none;
-  background: transparent;
-  border-radius: var(--radius-sm);
-  color: var(--color-text-tertiary);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.file-action:hover {
-  background: var(--color-hover);
-  color: var(--color-text-primary);
-}
-
-.file-action--remove:hover {
-  color: var(--color-state-error);
-  background: var(--color-state-error-soft);
-}
-
-.send-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 16px;
-  border: none;
-  border-radius: var(--radius-md);
-  background: var(--color-brand-primary);
-  color: var(--color-text-inverse);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition: background var(--transition-fast);
-}
-
-.send-btn:hover {
-  background: var(--color-brand-primary-hover);
-}
-
-.send-btn:active {
-  background: var(--color-brand-primary-active);
-}
-
-.send-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.send-btn--sending {
-  background: var(--color-state-warning);
-}
-
-.send-btn--done {
-  background: var(--color-state-success);
-}
-
-.send-btn .spin {
-  animation: spin 1s linear infinite;
-}
-
-.send-error {
-  margin: 0 0 10px;
-  font-size: var(--text-sm);
-  color: var(--color-state-error);
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-/* Divider */
-.divider {
-  border: none;
-  border-top: 1px solid var(--color-border);
-  margin: 24px 0;
-}
-
-/* Recent Transfers */
-.recent-table {
-  font-size: var(--text-sm);
-}
-
-.recent-row {
-  display: grid;
-  grid-template-columns: 1.5fr 1.2fr 72px 72px 72px;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-}
-
-.recent-row:hover {
-  background: var(--color-hover);
-}
-
-.recent-row--header {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text-tertiary);
-}
-
-.recent-row--header:hover {
-  background: transparent;
-}
-
-.recent-filename {
-  color: var(--color-text-primary);
-  font-weight: var(--weight-medium);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.more-files {
-  margin-left: 6px;
-  padding: 1px 7px;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-inset);
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-normal);
-}
-
-.devices-empty { border: none; }
-
-.send-actions { display: flex; gap: 10px; }
-
-.withdraw-btn {
-  flex-shrink: 0;
-  padding: 10px 16px;
-  border: 1px solid var(--color-state-error);
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-state-error);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition: background var(--transition-fast);
-}
-.withdraw-btn:hover { background: var(--color-state-error-soft); }
-
-.drop-zone { cursor: pointer; }
-.drop-zone:focus-visible {
-  outline: 2px solid var(--color-brand-primary);
-  outline-offset: 2px;
-}
-
-.recent-target {
-  color: var(--color-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.recent-time,
-.recent-size {
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-}
-
-.badge--success {
-  background: var(--color-state-success-soft);
-  color: var(--color-state-success);
-}
-
-.badge--error {
-  background: var(--color-state-error-soft);
-  color: var(--color-state-error);
-}
-
-.badge--warning {
-  background: var(--color-state-warning-soft);
-  color: var(--color-state-warning);
-}
-
-.badge--neutral {
-  background: var(--color-surface-inset);
-  color: var(--color-text-secondary);
-}
-
-.recent-row--skeleton {
-  align-items: center;
-  border-bottom: 1px solid var(--color-border);
-}
-
-/* Visually hidden: screen readers still hear which section is loading. */
-.recent-sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.recent-empty {
-  padding: 20px 12px;
-  text-align: center;
-  font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
-}
+  container:desk / inline-size; max-width:var(--content-max-width); margin:0 auto; padding:8px 2px 24px;
+  font-size:var(--text-base); color:var(--color-text-primary);
+}
+.page-header,.section-header,.mode,.mode button,.device-row,.desk-request,.send-actions,
+.file-item,.file-action,.destination,.plain-btn,.desk-all,.recent-filename,.recent-target,
+.recent-status,.recent-empty,.choose-files { display:flex; align-items:center; }
+.page-header { justify-content:space-between; margin:0 0 22px; gap:18px; flex-wrap:wrap; }
+h1,h2,p { margin:0; }
+h1 { font-size:clamp(24px,2.3vw,30px); letter-spacing:-.035em; line-height:1.27; font-weight:var(--weight-bold); }
+.page-header p { margin-top:6px; color:var(--color-text-secondary); font-size:var(--text-base); }
+button { font:inherit; cursor:pointer; }
+button:disabled { cursor:not-allowed; }
+button:focus-visible,a:focus-visible { outline:3px solid var(--color-ring); outline-offset:2px; }
+.mode { padding:4px; border:1px solid var(--color-border); border-radius:var(--radius-lg);
+  background:var(--color-surface-inset); position:relative; isolation:isolate; }
+.mode::before { content:''; position:absolute; left:4px; top:4px; bottom:4px; width:calc(50% - 4px);
+  border-radius:var(--radius-md); background:var(--color-surface-card); box-shadow:var(--shadow-card); z-index:-1; }
+.mode.multi::before { transform:translateX(100%); }
+.mode button { border:0; color:var(--color-text-secondary); background:transparent; padding:0 14px; flex:1;
+  min-width:119px; gap:7px; justify-content:center; white-space:nowrap; height:34px; font-size:var(--text-sm);
+  border-radius:var(--radius-md); font-weight:var(--weight-medium); }
+.mode button[aria-pressed=true] { color:var(--color-text-brand); font-weight:var(--weight-semibold); }
+.mode:lang(en) button { min-width:162px; }
+.content-card,.recent-table { background:var(--color-surface-card); border:1px solid var(--color-border);
+  border-radius:var(--radius-lg); box-shadow:var(--shadow-card); }
+.content-card { overflow:hidden; }
+.send-desk { display:grid; grid-template-columns:clamp(285px,32%,370px) minmax(0,1fr); }
+.devices-section,.composer { display:flex; flex-direction:column; min-width:0; padding:22px 24px;
+  min-height:clamp(338px,43vh,410px); }
+.devices-section { border-right:1px solid var(--color-border); }
+.section-header { gap:8px; min-height:26px; font-size:var(--text-xs); color:var(--color-text-secondary); }
+.section-header h2 { font-size:var(--text-md); font-weight:var(--weight-semibold); color:var(--color-text-primary); }
+.section-icon { color:var(--color-text-brand); }
+.meta,.plain-btn { margin-left:auto; }
+.plain-btn,.desk-all { padding:3px 0; border:0; gap:4px; color:var(--color-text-brand);
+  background:none; font-size:var(--text-sm); text-decoration:none; font-weight:var(--weight-medium); }
+.plain-btn:hover,.desk-all:hover { color:var(--color-brand-primary-hover); }
+.device-table { display:flex; flex-direction:column; flex:1; gap:5px; margin:14px -6px; overflow:auto; max-height:340px; }
+.device-row { width:100%; text-align:left; gap:10px; padding:9px 11px 9px 7px; border:1px solid transparent;
+  background:none; color:var(--color-text-primary); border-radius:var(--radius-md); }
+.device-row:hover { background:var(--color-hover); }
+.device-row--selected,.device-row--selected:hover { background:var(--color-selected); border-color:color-mix(in srgb,var(--color-brand-primary) 35%,transparent); }
+.device-row--offline { color:var(--color-text-secondary); }
+.device-row--offline:not(.device-row--selected) {cursor:not-allowed;}
+.device-content { min-width:0; flex:1; display:grid; gap:5px; }
+.device-content strong,.file-name,.recent-target>span,.destination>span,.request-copy small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.device-content strong,.desk-request strong { font-weight:var(--weight-semibold); }
+.device-content small,.request-copy small { font-size:var(--text-xs); color:var(--color-text-secondary); }
+.status-dot { display:inline-block; width:6px; height:6px; background:var(--color-state-success); border-radius:50%; vertical-align:2px; margin-right:6px; }
+.device-row--offline .status-dot {background:var(--color-text-tertiary);}
+.device-check { display:grid; place-items:center; width:18px; height:18px; border:1.5px solid var(--color-border-strong);
+  border-radius:var(--radius-full); color:white; flex:none; }
+.device-check.square {border-radius:5px;}
+.device-row--selected .device-check { background:var(--color-brand-primary); border-color:var(--color-brand-primary); }
+.pair-action { width:100%; }
+.pair-intro { margin:auto; padding:8px 14px; text-align:center; }
+.pair-intro p { margin-top:7px; font-size:var(--text-sm); line-height:1.65; color:var(--color-text-secondary); }
+.pair-orbit,.live-dot { margin:0 auto 16px; display:grid; place-items:center; width:46px; height:46px;
+  color:var(--color-brand-primary); background:var(--color-brand-primary-soft); border-radius:var(--radius-full); }
+.pair-orbit { position:relative; margin-bottom:22px; }
+.pair-orbit::after { content:''; position:absolute; inset:-7px; border-radius:50%; border:1px solid var(--color-ring); }
+.composer { padding:20px; }
+.drop-zone { position:relative; overflow:hidden; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  width:100%; flex:1; padding:18px 12px 26px; border:1.5px dashed color-mix(in srgb,var(--color-brand-primary) 31%,var(--color-border));
+  border-radius:var(--radius-lg); background:radial-gradient(ellipse at 50% 26%,var(--color-accent-soft) 0,transparent 45%),
+    color-mix(in srgb,var(--color-brand-primary) 3%,var(--color-surface-card)); color:var(--color-text-primary); }
+.drop-zone::before { content:''; position:absolute; inset:0; pointer-events:none; opacity:.48;
+  background:radial-gradient(color-mix(in srgb,var(--color-brand-primary) 38%,transparent) .8px,transparent .9px) 50% 40% / 16px 16px;
+  mask-image:linear-gradient(to bottom,black 0%,transparent 76%); }
+.drop-zone:hover,.is-dragging .drop-zone { border-color:var(--color-brand-primary); background-color:var(--color-selected); }
+.is-dragging .drop-zone { border-style:solid; }
+.drop-zone strong { font-size:var(--text-lg); line-height:1.4; font-weight:var(--weight-semibold); }
+.drop-zone .parcel { height:clamp(116px,18vh,170px); width:auto; max-width:94%; margin:-6px 0 6px; }
+.file-hint { color:var(--color-text-secondary); font-size:var(--text-sm); margin:7px 0 17px; }
+.choose-files {min-height:38px; padding:0 20px; font-weight:var(--weight-medium); color:white;
+  gap:8px; background:var(--color-brand-primary); border-radius:var(--radius-md); box-shadow:0 3px 7px var(--color-brand-primary-soft); }
+.drop-zone:hover .choose-files { background:var(--color-brand-primary-hover); }
+.has-files { padding:22px 25px; }
+.has-files .section-header { flex-wrap:wrap; }
+.drop-zone--compact { flex:none; flex-direction:row; padding:11px; color:var(--color-text-brand); font-size:var(--text-sm); gap:6px; order:0;
+  border-radius:var(--radius-md); margin-top:15px; }
+.drop-zone--compact::before {display:none;}
+.file-tray { flex:1; display:flex; flex-direction:column; }
+.file-list { flex:1; max-height:248px; overflow:auto; padding:6px 0; }
+.file-item { padding:9px 0; gap:12px; }
+.file-item + .file-item { border-top:1px solid var(--color-border); }
+.file-name { min-width:0; }
+.file-size,.recent-size,.recent-time,.more-files { color:var(--color-text-secondary); font-size:var(--text-sm); font-variant-numeric:tabular-nums; }
+.file-size { margin-left:auto; white-space:nowrap; }
+.file-action { border:0; border-radius:var(--radius-md); background:none; color:var(--color-text-secondary); padding:7px; }
+.file-action:hover { background:var(--color-state-error-soft); color:var(--color-state-error); }
+.send-actions { gap:10px; padding-top:14px; border-top:1px solid var(--color-border); margin-top:auto; justify-content:space-between; }
+.send-actions button { flex:none; }
+.send-error { font-size:var(--text-sm); color:var(--color-state-error); margin:6px 0 10px; }
+.destination { gap:7px; color:var(--color-text-secondary); min-width:0; font-size:var(--text-sm); }
+.destination svg { color:var(--color-brand-primary); flex:none; }
+.desk-requests { max-height:180px; overflow:auto; }
+.desk-request { gap:12px; padding:14px 20px; background:var(--color-accent-soft); border-radius:var(--radius-lg); margin-bottom:16px; }
+.live-dot { margin:0; color:var(--color-accent-deep); width:36px; height:36px; background:var(--color-surface-card); flex:none; }
+.request-copy { min-width:0; flex:1; }
+.request-copy small { display:block; margin-top:4px; }
+.recent-section { margin-top:25px; }
+.recent-section .section-header { margin-bottom:12px; }
+.desk-all { margin-left:auto; }
+.recent-section .plain-btn+.desk-all { margin-left:9px; }
+.recent-table { padding:0 20px; }
+.recent-row { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1.35fr) .58fr minmax(105px,.75fr) .52fr 16px;
+  align-items:center; color:inherit; text-decoration:none; gap:16px; padding:12px 1px;
+  min-height:59px; font-size:var(--text-sm); }
+.recent-row:hover { background:var(--color-hover); }
+.recent-row + .recent-row { border-top:1px solid var(--color-border); }
+.recent-filename { gap:11px; min-width:0; font-weight:var(--weight-medium); font-size:var(--text-base); }
+.more-files { background:var(--color-surface-inset); border-radius:var(--radius-sm); padding:1px 5px; font-size:var(--text-xs); }
+.recent-target,.recent-time { color:var(--color-text-secondary); gap:7px; }
+.recent-target svg,.recent-status svg { flex:none; }
+.recent-status { gap:6px; font-size:var(--text-xs); }
+.recent-status.badge--success { color:color-mix(in srgb,var(--color-state-success) 78%,var(--color-text-primary)); }
+.recent-status.badge--warning { color:color-mix(in srgb,var(--color-state-warning) 64%,var(--color-text-primary)); }
+.recent-status.badge--error { color:var(--color-state-error); }
+.row-arrow { color:var(--color-text-tertiary); }
+.recent-empty { color:var(--color-text-secondary); padding:24px 0; gap:10px; font-size:var(--text-sm); }
+@container desk (max-width:885px) {
+  .send-desk {grid-template-columns:minmax(245px,34%) minmax(0,1fr);}
+  .devices-section,.composer { padding:18px; }
+  .device-row {gap:5px; padding-inline:4px 8px; }
+  .recent-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr) 83px 95px 16px;gap:11px; }
+  .recent-time {display:none;}
+}
+@container desk (max-width:660px) {
+  .send-desk {grid-template-columns:minmax(0,1fr);}
+  .devices-section { min-height:0;border:0;border-bottom:1px solid var(--color-border); }
+  .device-table { max-height:162px; }
+  .composer { min-height:265px; }
+  .recent-row { grid-template-columns:minmax(0,1fr) 76px 96px; }
+  .recent-target,.row-arrow { display:none; }
+  .mode button,.mode:lang(en) button { padding-inline:9px;min-width:108px; }
+  .page-header { gap:14px; }
+  .send-actions {flex-wrap:wrap;}
+}
+@container desk (max-width:445px) {
+  .recent-row {grid-template-columns:minmax(0,1fr) auto;} .recent-size {display:none;}
+  .recent-table { padding-inline:12px; }
+  .section-header {flex-wrap:wrap;} .device-row {padding-block:5px;}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .device-row,.drop-zone,.mode button,.choose-files,.device-check,.recent-row {transition:color var(--transition-fast),background-color var(--transition-fast),border-color var(--transition-fast);}
+  .mode::before { transition:transform var(--transition-spring); }
+  .device-row .device-art,.row-arrow,.desk-all svg {transition:transform var(--transition-spring),color var(--transition-fast);}
+  .device-row:hover .device-art {transform:translateY(-2px) rotate(-3deg);}
+  .device-row--selected .device-check svg {animation:tap-in .24s ease-out both;}
+  .pair-orbit::after {animation:pair-wave 2.5s ease-out 3;}
+  .desk-all:hover svg {transform:translateX(3px);}
+  .recent-row:hover .row-arrow {color:var(--color-brand-primary);transform:translate(1px,-2px);}
+  .surface-enter-active,.surface-leave-active,.file-enter-active,.file-leave-active,
+  .invite-enter-active,.invite-leave-active { transition:transform var(--transition-spring),opacity var(--transition-normal); }
+  .surface-enter-from,.file-enter-from,.invite-enter-from {transform:translateY(7px);opacity:0;}
+  .surface-leave-to,.file-leave-to,.invite-leave-to {transform:translateY(-4px);opacity:0;}
+  .file-move,.invite-move {transition:transform var(--transition-spring);}
+}
+@keyframes tap-in {from{transform:scale(.48);opacity:0;}to{transform:scale(1);opacity:1;}}
+@keyframes pair-wave {0%{transform:scale(.85);opacity:1;}100%{transform:scale(1.34);opacity:0;}}
 </style>

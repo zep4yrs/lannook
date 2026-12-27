@@ -7,6 +7,7 @@ import { detectDesktopPlatform } from "./utils/platform";
 
 import "./styles/tokens.css";
 import "./styles/global.css";
+import "./styles/workspace.css";
 import "./styles/animations.css";
 
 // Platform marker must exist before first paint so the shell chrome
