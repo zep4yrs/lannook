@@ -9,8 +9,17 @@ import AppLogo from "../components/common/AppLogo.vue";
 import { useAppStore } from "@/stores/app";
 import { useLocale } from "@/i18n";
 import { isTauri } from "@/services/tauri";
+import { detectDesktopPlatform } from "@/utils/platform";
 import { APP_NAME } from "@/config/brand";
 
+const platform=detectDesktopPlatform();
+const experimental=isTauri() && (platform==="mac" || platform==="linux");
+const highlights=[
+  {key:"pair",to:"/peer"},
+  {key:"drive",to:"/peer?tool=drive"},
+  {key:"clip",to:"/peer?tool=clipboard"},
+  {key:"multi",to:"/help?topic=dispatch"},
+] as const;
 const router = useRouter();
 const appStore = useAppStore();
 const { t } = useLocale();
@@ -69,6 +78,10 @@ const thirdPartyLibs = [
   { name: "Anime.js", license: "MIT", url: "https://animejs.com" },
   { name: "Reka UI", license: "MIT", url: "https://reka-ui.com" },
   { name: "Pinia", license: "MIT", url: "https://pinia.vuejs.org" },
+  { name: "iroh", license: "MIT / Apache-2.0", url: "https://github.com/n0-computer/iroh" },
+  { name: "arboard", license: "MIT / Apache-2.0", url: "https://github.com/1Password/arboard" },
+  { name: "dav-server", license: "Apache-2.0", url: "https://github.com/messense/dav-server-rs" },
+  { name: "cap-std", license: "Apache-2.0 / MIT", url: "https://github.com/bytecodealliance/cap-std" },
   { name: "Vue Router", license: "MIT", url: "https://router.vuejs.org" },
 ];
 </script>
@@ -93,7 +106,8 @@ const thirdPartyLibs = [
               <h3 class="ln-title">{{ t("info.status") }}</h3>
               <span class="version">{{appStore.appVersion==='—'?'—':'v'+appStore.appVersion}}</span>
             </div>
-            <div class="ln-row" v-if="isTauri()">
+            <a v-if="experimental" href="https://github.com/zep4yrs/lannook/releases" class="ln-link" target="_blank" rel="noopener noreferrer">{{t("info.downloads")}}<ArrowUpRight :size="14"/></a>
+            <div class="ln-row" v-else-if="isTauri()">
               <AppButton v-if="availableUpdate" :loading="installing" :disabled="checkingUpdate" @click="installUpdate">
                 <Download v-if="!installing" :size="16"/>{{ installing ? t('info.updating') : t("about.installUpdate",{version:availableUpdate.version}) }}
               </AppButton>
@@ -102,7 +116,16 @@ const thirdPartyLibs = [
               </AppButton>
             </div>
           </div>
-          <p class="ln-sub" v-if="isTauri()">{{t("info.updateHint")}}</p>
+          <p class="ln-sub" v-if="isTauri()">{{t(experimental?"info.expInfo":"info.updateHint")}}</p>
+          <details v-if="appStore.appVersion==='26.12.28'" class="year-end">
+            <summary><span>{{t("info.last2026")}}<small v-if="experimental"> · {{t("info.experimental")}}</small></span><ChevronRight :size="16"/></summary>
+            <nav :aria-label="t('info.changes')">
+              <RouterLink v-for="feature in highlights" :key="feature.key" :to="feature.to" class="ln-row">
+                <div class="ln-grow"><strong>{{t('info.'+feature.key+'Title')}}</strong><small>{{t('info.'+feature.key+'Note')}}</small></div>
+                <ArrowUpRight :size="15"/>
+              </RouterLink>
+            </nav>
+          </details>
         </section>
         <section class="credits">
           <h3 class="ln-title">{{t("info.notices")}}</h3>
@@ -131,6 +154,14 @@ const thirdPartyLibs = [
 </template>
 <style scoped>
 .identity {overflow:hidden;}
+.year-end {margin-top:14px;border-radius:10px;background:var(--ln-tint);overflow:hidden;}
+.year-end summary{padding:13px 15px;list-style:none;display:flex;align-items:center;justify-content:space-between;color:var(--color-text-brand);font-weight:var(--weight-medium);cursor:pointer;}
+.year-end summary svg{transition:transform var(--transition-fast);}
+.year-end[open] summary svg{transform:rotate(90deg);}
+.year-end nav{padding:0 6px 7px;}
+.year-end nav a{padding:11px 10px;}
+.year-end nav strong{font-weight:var(--weight-semibold);}
+.year-end nav small{display:block;line-height:1.65;margin-top:4px;color:var(--color-text-secondary);font-size:var(--text-sm);}
 .skyline,.release,.credits {padding:25px 28px;}
 .skyline,.release {border-bottom:1px solid var(--color-border);}
 .wordmark {gap:16px;}

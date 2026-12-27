@@ -1,6 +1,7 @@
 mod commands;
 pub mod discovery;
 pub mod error;
+pub mod peer;
 pub mod server;
 pub mod storage;
 pub mod transfer;
@@ -93,6 +94,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state.clone())
+        .manage(peer::PeerHub::default())
         .setup(move |app| {
             // Network adapters can change while the app is hidden in the tray.
             // Keep the backend endpoint and mDNS record current even when no
@@ -127,7 +129,7 @@ pub fn run() {
                     &separator1,
                     &start_item,
                     &stop_item,
-                    &separator1,
+                    &PredefinedMenuItem::separator(app)?,
                     &open_folder_item,
                     &settings_item,
                     &separator2,
@@ -135,12 +137,12 @@ pub fn run() {
                 ],
             )?;
 
-            let _tray = TrayIconBuilder::with_id("main-tray")
+            let tray = TrayIconBuilder::with_id("main-tray")
                 .icon(app.default_window_icon().cloned().ok_or_else(|| {
                     tauri::Error::AssetNotFound("default application icon".into())
                 })?)
                 .menu(&menu)
-                .tooltip("LanNook — 连接附近，自由传输")
+                .tooltip("LanNook · 设备互传")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(window) = app.get_webview_window("main") {
@@ -178,7 +180,13 @@ pub fn run() {
                         }
                     }
                 })
-                .build(app)?;
+                .build(app);
+            // Some Linux desktop sessions have no notification area. Keep the
+            // main window usable even if a status icon cannot be installed.
+            let tray_available = tray.is_ok();
+            if let Err(error) = &tray {
+                tracing::warn!("System tray unavailable: {}", error);
+            }
 
             // Desktop notifications + tray task counter. Subscribing to the
             // same event bus as the WebSocket fan-out keeps system
@@ -203,6 +211,7 @@ pub fn run() {
                             let _ = window_handle.set_focus();
                             let _ = app_handle.emit("close-requested", ());
                         }
+                        _ if !tray_available => app_handle.exit(0),
                         _ => {
                             api.prevent_close();
                             let _ = window_handle.hide();
@@ -214,6 +223,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            peer::peer_action,
             commands::server_cmd::start_local_service,
             commands::server_cmd::stop_local_service,
             commands::server_cmd::get_local_service_status,
@@ -354,7 +364,10 @@ fn update_tray_label(app: &tauri::AppHandle, active_count: usize) {
 fn send_desktop_notification(app: &tauri::AppHandle, title: &str, body: &str) {
     use tauri_plugin_notification::NotificationExt;
     // A foreground window already renders actionable device and transfer notices.
-    if app.get_webview_window("main").is_some_and(|window| window.is_focused().unwrap_or(false)) {
+    if app
+        .get_webview_window("main")
+        .is_some_and(|window| window.is_focused().unwrap_or(false))
+    {
         return;
     }
     if let Err(error) = app.notification().builder().title(title).body(body).show() {
@@ -417,7 +430,9 @@ async fn monitor_transfer_events(state: SharedState, app: tauri::AppHandle) {
 
         match &event {
             WsEvent::TransferStarted { transfer_id }
-            | WsEvent::TransferDownloadStarted { transfer_id } if just_started => {
+            | WsEvent::TransferDownloadStarted { transfer_id }
+                if just_started =>
+            {
                 let label = transfer_file_label(&state, transfer_id).await;
                 send_desktop_notification(&app, "传输开始", &label);
             }

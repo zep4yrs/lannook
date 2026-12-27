@@ -6,7 +6,7 @@ import FirstLaunchGuide from "@/components/onboarding/FirstLaunchGuide.vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
-  Radar, Check, X, ArrowRight, ArrowLeftRight, Clock3, FolderPlus,
+  Radar, Orbit, Check, X, ArrowRight, ArrowLeftRight, Clock3, FolderPlus,
   Send, QrCode, Plus, Network, ArrowUpRight, CheckCircle2,
   AlertCircle, MonitorSmartphone, ChevronRight, Wifi, FilePlus2,
 } from "lucide-vue-next";
@@ -514,6 +514,7 @@ const sendBtnLabel = computed(() => {
               <QrCode :size="16"/>{{ t("home.connectionAddress") }}
             </AppButton>
             <AppButton class="pair-action" v-else @click="appStore.startServer"><Wifi :size="16"/>{{ t("app.startService") }}</AppButton>
+            <RouterLink v-if="isTauri()" class="peer-shortcut" :to="{name:'peer'}"><Orbit :size="15"/>{{t("peer.goPeer")}}<ChevronRight :size="14"/></RouterLink>
           </section>
           <section class="composer" :class="{ 'is-dragging':isDragging, 'has-files':pendingFiles.length }">
             <header v-if="pendingFiles.length" class="section-header">
@@ -653,6 +654,10 @@ button:focus-visible,a:focus-visible { outline:3px solid var(--color-ring); outl
 .device-check.square {border-radius:5px;}
 .device-row--selected .device-check { background:var(--color-brand-primary); border-color:var(--color-brand-primary); }
 .pair-action { width:100%; }
+.peer-shortcut{color:var(--color-text-brand);text-decoration:none;font-size:var(--text-sm);display:flex;align-items:center;gap:6px;justify-content:center;padding:7px 6px;margin:5px 0 -8px;border-radius:var(--radius-md);}
+.peer-shortcut:hover{background:var(--color-brand-primary-soft);}
+.peer-shortcut svg:last-child{transition:transform .2s;}
+.peer-shortcut:hover svg:last-child{transform:translateX(3px);}
 .pair-intro { margin:auto; padding:8px 14px; text-align:center; }
 .pair-intro p { margin-top:7px; font-size:var(--text-sm); line-height:1.65; color:var(--color-text-secondary); }
 .pair-orbit,.live-dot { margin:0 auto 16px; display:grid; place-items:center; width:46px; height:46px;

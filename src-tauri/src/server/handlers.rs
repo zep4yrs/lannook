@@ -934,7 +934,12 @@ pub async fn upload_chunk(
     }
     // Once the host has acknowledged a chunk a lost HTTP response must
     // never cause those bytes to be written a second time.
-    if state.lock().await.db.chunk_received(&file_record.id, chunk_index)? {
+    if state
+        .lock()
+        .await
+        .db
+        .chunk_received(&file_record.id, chunk_index)?
+    {
         return Ok(Json(json!({
             "success": true,
             "chunkIndex": chunk_index,
@@ -1204,11 +1209,14 @@ pub async fn complete_transfer(
         if file_record.status == "completed" {
             // A previous finalization may have published only some files
             // (e.g. storage became unavailable). Never publish them twice.
-            let saved = file_record.save_path.as_ref().ok_or_else(||
-                AppError::Internal("Missing receipt for a completed file".to_string()))?;
+            let saved = file_record.save_path.as_ref().ok_or_else(|| {
+                AppError::Internal("Missing receipt for a completed file".to_string())
+            })?;
             let meta = tokio::fs::metadata(saved).await.map_err(AppError::Io)?;
             if !meta.is_file() || meta.len() != file_record.size as u64 {
-                return Err(AppError::Internal("Previously saved file changed".to_string()));
+                return Err(AppError::Internal(
+                    "Previously saved file changed".to_string(),
+                ));
             }
             staged.push((file_record, None));
             continue;
@@ -1366,18 +1374,16 @@ pub async fn complete_transfer(
             // Reserve the final name atomically. A second phone may be
             // finishing an identically named file on another transfer.
             let final_path = transfer::publish_unique(&temp_path, &receive_path, &file_record.name)
-                .await.map_err(AppError::Io)?;
+                .await
+                .map_err(AppError::Io)?;
             let final_path_str = final_path.to_string_lossy().to_string();
             let receipt = {
                 let s = state.lock().await;
                 s.db.complete_transfer_file(&file_record.id, &sha256, &final_path_str)
             };
-            if let Err(error) = receipt {
-                // Keep the staged copy if recording the receipt failed.
-                // The published file may already be open or changed by its
-                // owner; do not delete or overwrite it on this error path.
-                return Err(error);
-            }
+            // Retain the staging copy if recording fails. The recipient may
+            // already have opened or changed the published file.
+            receipt?;
             save_paths.push(final_path_str.clone());
             if let Err(error) = tokio::fs::remove_file(&temp_path).await {
                 tracing::warn!("Failed to remove a completed staging file: {}", error);

@@ -1,8 +1,8 @@
 {
   "name": "lannook",
-  "author": "Map1eBr1dge",
+  "author": "fengqiao",
   "private": true,
-  "version": "26.4.0",
+  "version": "26.12.28",
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
@@ -12,7 +12,8 @@
     "tauri": "tauri",
     "typecheck": "vue-tsc --noEmit",
     "test:unit": "vitest run",
-    "lint": "echo 'no linter configured'",
+    "check:version": "node scripts/check-version.mjs",
+    "lint": "npm run typecheck && npm run check:version",
     "test": "npm run typecheck && npm run test:unit && cargo test --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {
@@ -33,7 +34,7 @@
     "postcss": "^8.5.26",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
-    "vitest": "^3.2.4",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.8"
   }
 }

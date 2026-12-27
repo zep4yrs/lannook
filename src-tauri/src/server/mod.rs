@@ -519,7 +519,11 @@ pub async fn start_loopback(state: SharedState, frontend_dir: String) -> Result<
     serve_on(state, frontend_dir, std::net::Ipv4Addr::LOCALHOST).await
 }
 
-async fn serve_on(state: SharedState, frontend_dir: String, ip: std::net::Ipv4Addr) -> Result<(), String> {
+async fn serve_on(
+    state: SharedState,
+    frontend_dir: String,
+    ip: std::net::Ipv4Addr,
+) -> Result<(), String> {
     {
         let mut s = state.lock().await;
         if s.status == ServiceStatus::Running {

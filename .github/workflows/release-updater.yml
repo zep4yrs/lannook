@@ -4,6 +4,10 @@ on:
   push:
     tags:
       - "v*"
+      # The 2026 year-end release is assembled from separately verified
+      # Windows and experimental installers. Do not overwrite its manifest.
+      - "!v26.12.28"
+      - "!v*-*"
   workflow_dispatch:
     inputs:
       tag:
@@ -19,6 +23,7 @@ env:
 
 jobs:
   build:
+    if: inputs.tag != 'v26.12.28' && github.ref_name != 'v26.12.28'
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -33,11 +38,11 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundles: nsis,msi
           - name: macOS Intel
-            os: macos-14
+            os: macos-15-intel
             target: x86_64-apple-darwin
             bundles: app,dmg
           - name: macOS Apple Silicon
-            os: macos-14
+            os: macos-15
             target: aarch64-apple-darwin
             bundles: app,dmg
           - name: Linux x64

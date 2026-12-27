@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>LanNook uses the local network to connect nearby devices and transfer the files you choose. LanNook 使用本地网络与附近的设备连接并传送你选择的文件。</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_lannook._tcp</string>
+  </array>
+</dict>
+</plist>

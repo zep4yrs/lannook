@@ -28,6 +28,12 @@ const routes: RouteRecordRaw[] = [
         meta: { titleKey: "nav.home" },
       },
       {
+        path: "peer",
+        name: "peer",
+        component: () => import("../pages/PeerPage.vue"),
+        meta: { titleKey: "nav.peer" },
+      },
+      {
         path: "transfers",
         name: "transfers",
         component: () => import("../pages/TransfersPage.vue"),

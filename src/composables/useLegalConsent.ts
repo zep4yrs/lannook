@@ -1,9 +1,10 @@
+import { legalConfig } from "@/config/legal";
 import { shallowRef } from "vue";
 import { readAndMigrateLocalStorageValue } from "@/utils/storage";
 
 export type LegalConsentStatus = "pending" | "accepted" | "declined";
 
-export const LEGAL_CONSENT_VERSION = "2026-07-23";
+export const LEGAL_CONSENT_VERSION = legalConfig.effectiveDate;
 const LEGAL_CONSENT_STORAGE_KEY = "lannook.legal-consent-version";
 const LEGACY_LEGAL_CONSENT_STORAGE_KEYS = ["lynqo.legal-consent-version"] as const;
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { X, Check, Radar } from "lucide-vue-next";
 import { platformLabel } from "@/utils/format";
+import AppDialog from "@/components/ui/AppDialog.vue";
 import DeviceArt from "@/components/common/DeviceArt.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import { useDevicesStore } from "@/stores/devices";
@@ -9,7 +10,7 @@ import { useAppStore } from "@/stores/app";
 import { useLocale } from "@/i18n";
 import type { Device } from "@/types";
 
-defineProps<{
+const props=defineProps<{
   visible: boolean;
 }>();
 
@@ -23,6 +24,22 @@ const appStore = useAppStore();
 const { t } = useLocale();
 const devices = computed(() => devicesStore.devices);
 const selectedDeviceId = computed(() => devicesStore.selectedDeviceId);
+const offset = ref(0);
+let origin=0;
+function begin(event:PointerEvent) {
+  if (event.button!==0) return;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  origin=event.clientY;
+}
+function drag(event:PointerEvent) {
+  if (!(event.currentTarget as HTMLElement).hasPointerCapture(event.pointerId)) return;
+  offset.value=Math.max(0,event.clientY-origin);
+}
+function drop() {
+  if(offset.value>72) emit("close");
+  offset.value=0;
+}
+watch(()=>props.visible,()=>{offset.value=0;});
 
 function getDeviceMeta(device: Device): string {
   const platform = platformLabel(device.platform);
@@ -41,14 +58,12 @@ function handleSelect(device: Device) {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="visible" class="sheet-wrapper">
-      <div class="backdrop" @click="emit('close')" />
-      <div class="sheet">
-        <div class="drag-handle" />
+  <AppDialog :open="visible" variant="sheet-bottom" labelled-by="pick-title" @close="emit('close')">
+      <div class="sheet" :style="{transform:'translateY('+offset+'px)'}">
+        <div class="grip" aria-hidden="true" @pointerdown="begin" @pointermove="drag" @pointerup="drop" @pointercancel="offset=0"><i/></div>
         <div class="sheet-header">
-          <span class="sheet-title">{{ t("device.selectTitle") }}</span>
-          <button class="close-btn" @click="emit('close')">
+          <span class="sheet-title" id="pick-title">{{ t("device.selectTitle") }}</span>
+          <button class="close-btn" type="button" :aria-label="t('common.close')" @click="emit('close')">
             <X :size="16" />
           </button>
         </div>
@@ -63,7 +78,7 @@ function handleSelect(device: Device) {
           </EmptyState>
           <button
             v-for="device in devices"
-            :key="device.id"
+            :key="device.id" type="button" :aria-pressed="device.id===selectedDeviceId"
             class="device-item"
             :class="{ selected: device.id === selectedDeviceId, offline: !device.online }"
             :disabled="!device.online || !device.approved"
@@ -84,54 +99,20 @@ function handleSelect(device: Device) {
           </button>
         </div>
       </div>
-    </div>
-  </Teleport>
+  </AppDialog>
 </template>
 
 <style scoped>
-.sheet-wrapper {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal);
-  display: flex;
-  align-items: flex-end;
-}
-
-.backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.3);
-  animation: fade-in 180ms ease forwards;
-}
-
-.sheet {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  min-height: 45vh;
-  background: var(--color-surface-card);
-  border-radius: 16px 16px 0 0;
-  box-shadow: var(--shadow-xl);
-  padding: 12px 20px calc(20px + env(safe-area-inset-bottom));
-  animation: slide-down-sheet 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  display: flex;
-  flex-direction: column;
-}
-
-.drag-handle {
-  width: 36px;
-  height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--color-border-strong);
-  margin: 0 auto 16px;
-}
-
+.sheet {max-height: min(74dvh,590px);box-sizing:border-box;display:flex;flex-direction:column;
+  padding:0 16px calc(18px + env(safe-area-inset-bottom));background:var(--color-surface-card);}
+.grip {height:26px;display:grid;place-items:center;touch-action:none;cursor:grab;flex:none;user-select:none;}
+.grip i {width:36px;height:4px;border-radius:4px;background:var(--color-border-strong);}
+@media(min-width:681px){.grip{display:none;}.sheet{padding-top:14px;max-height:min(450px,calc(100dvh - 64px));}}
 .sheet-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin-bottom: 9px;
 }
 
 .sheet-title {
@@ -141,8 +122,8 @@ function handleSelect(device: Device) {
 }
 
 .close-btn {
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius-full);
   border: none;
   background: var(--color-surface-inset);
@@ -191,7 +172,7 @@ function handleSelect(device: Device) {
 
 .device-item.selected {
   background: var(--color-brand-primary-soft);
-  border-left-color: var(--color-state-success);
+  border-left-color: var(--color-brand-primary);
 }
 
 .device-item.offline {
@@ -239,7 +220,7 @@ function handleSelect(device: Device) {
 
 .device-meta {
   font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
 }
 
 .check-icon {
@@ -247,23 +228,8 @@ function handleSelect(device: Device) {
   flex-shrink: 0;
 }
 
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes slide-down-sheet {
-  from {
-    transform: translateY(100%);
-  }
-  to {
-    transform: translateY(0);
-  }
-}
+.device-list .device-item {flex-shrink:0;}
+.device-list {overscroll-behavior:contain;}
 .device-icon .device-art { width:38px; height:38px; }
 .device-item .device-icon {background:transparent;}
 </style>

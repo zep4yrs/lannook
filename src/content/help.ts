@@ -8,13 +8,13 @@ export type HelpTopic = {
   ends:[DeviceType,DeviceType];
   steps:Pair[];
   tip:Pair;
-  action:"connect"|"devices"|"received"|"home"|"transfers"|"authorization";
+  action:"connect"|"devices"|"received"|"home"|"transfers"|"authorization"|"peer"|"drive"|"clipboard";
   related:string;
 };
 
 export const topics:HelpTopic[] = [
   {
-    key:"computer",title:["电脑和电脑互传","Between two computers"],ends:["desktop","desktop"],
+    key:"computer",title:["用浏览器连接另一台电脑","Connect another PC by browser"],ends:["desktop","desktop"],
     summary:["在一台电脑上运行 LanNook，另一台用浏览器加入。","Run LanNook on one computer and join from a browser on the other."],
     steps:[
       ["把两台电脑连到同一个可信网络。打开右上角「连接设备」，复制带连接码的完整地址。","Connect both computers to the same trusted network. Open Connect in the top bar and copy the full link, including the connection code."],
@@ -45,6 +45,42 @@ export const topics:HelpTopic[] = [
     ],
     tip:["失败、过期或已撤回的任务可以单独补发。源文件变动后请重新选文件并发起新任务。对方主动拒收时不会自动重发。","Retry a failed, expired or withdrawn invitation separately. If a file changed, start a new transfer. Declined invitations are never retried automatically."],
     action:"home",related:"resume"
+  },
+  {
+    key:"peer",title:["两台电脑异地连接","Connect across networks"],ends:["desktop","desktop"],
+    summary:["两边都打开新版 LanNook 桌面端。只想在同一个网络传文件，也可以选「仅局域网」。","Open the desktop app on both computers. Choose Local network to stay on one private network."],
+    steps:[
+      ["第一台电脑进入「跨设备」，选择「异地连接」，生成一次性邀请。用可信的私聊把邀请完整发给对方。","Open Connect PCs, select Over the internet and create an invitation. Send the complete invitation privately."],
+      ["另一台电脑选择「加入连接」，选相同的网络模式，再粘贴邀请。邀请 5 分钟有效。","Select Join on the other computer, choose the same network mode and paste the invitation within five minutes."],
+      ["检查设备名，用电话或当面对照两边的 6 位数字。90 秒内两边都确认，连接才生效。","Compare the device names and all six digits in person or by voice. Both sides must approve within 90 seconds."],
+      ["在「文件直传」选择文件。对方在「本次往来」接收。文件保存在配对时设定的接收目录，每一批单独成组。","Select files under File transfer. Accept under Session activity. Each batch goes to its own folder under the receive path set at pairing."],
+    ],
+    tip:["异地连接使用 iroh 公共服务寻找对方，可能通过加密中继转发。网络限制可能使连接失败。顶部「停止服务」只影响局域网网页端，结束配对请点「断开连接」。","Internet mode uses public iroh services for discovery and may use encrypted relay. Some networks block both paths. Stop service controls the LAN web app. Use Disconnect to end pairing."],
+    action:"peer",related:"drive"
+  },
+  {
+    key:"drive",title:["打开共享目录和映射盘符","Shared folders and drive letters"],ends:["desktop","desktop"],
+    summary:["完成桌面端配对后，你可以只共享一个文件夹。对方能浏览和下载，初始权限为只读。","Pair two desktop apps and share just one folder. The other computer can browse and download with read-only access."],
+    steps:[
+      ["在「跨设备磁盘」点「选择文件夹」，核对完整路径后以只读方式共享。避免分享个人主目录、磁盘根目录和同步空间。","Choose a dedicated folder under Shared drive. Verify its path before sharing read-only. Avoid home folders, whole drives and synced areas."],
+      ["另一端在「对方的文件夹」进入目录。点下载图标保存副本。Windows 可用「映射到 Windows」临时分配盘符，需要系统的 WebClient 服务可用。","Browse the folder or save local copies. Map in Explorer assigns a temporary drive letter when Windows WebClient is available."],
+      ["确实需要修改时，分享方单独开启编辑。应用内编辑器支持 1 MB 内的 UTF-8 文本。映射盘只允许回写完整读过的现有文件，单个文件最多 16 MB。","Enable editing separately. The built-in editor supports UTF-8 text up to 1 MB. Mapped writes require a full read of an existing file up to 16 MB."],
+      ["保存前会检查原件。若发生冲突，先把草稿复制到本地，再重新打开对方的版本。旧版留在原目录下的 .lannook-revisions 中，由分享方自行管理。","Conflicts stop the save. Copy your draft locally before reloading. Earlier versions stay in .lannook-revisions under the file’s directory and are managed by the owner."],
+    ],
+    tip:["有些软件需要新建临时文件再重命名，无法通过此映射直接保存。撤销权限会断开映射，已下载的副本会保留。","Editors that create and rename temporary files cannot save here. Revoking access disconnects the mapping. Previously saved copies remain."],
+    action:"drive",related:"clipboard"
+  },
+  {
+    key:"clipboard",title:["复制文件到另一台电脑","Copy files between PCs"],ends:["desktop","desktop"],
+    summary:["两边都开启后才接力文件。只读取文件列表，文字与截图不会被同步。","Both computers must opt in. Only file lists are used. Text and screenshots are not synchronized."],
+    steps:[
+      ["配对后，分别在两台电脑的「接力剪贴板」打开本次授权。开启前复制的文件不会自动补发。","Open Clipboard on both computers and enable it for this session. Earlier copies do not transfer automatically."],
+      ["在 Windows 资源管理器里复制文件。常见图片、音视频、PDF 和 TXT 文件总计不超过 256 MB 时可自动接力。文件夹不支持。","Copy files in Windows Explorer. Common media, PDFs and TXT files up to 256 MB can be handed off automatically. Folders are unsupported."],
+      ["其他格式点「发送已复制的文件」，核对名称后再发。对方按提示接收，传完后点「复制文件」。","For other formats select Send copied files, review their names and send. Accept on the other computer and choose Copy files after transfer."],
+      ["提示可以粘贴时，在另一台电脑进入目标目录按 Ctrl+V 或 ⌘V。如果期间复制了别的内容，可以从本次记录重新复制已保存的文件。","When ready, paste with Ctrl+V or ⌘V in the destination folder. If the clipboard changed during the transfer, copy the saved files again from Activity."],
+    ],
+    tip:["只与信任的电脑开启接力。关闭任意一端就会停止新的接力并取消未完成的任务。已收到的文件仍在接收目录。","Use this only with trusted computers. Disabling either side stops pending handoffs and preserves saved files."],
+    action:"clipboard",related:"peer"
   },
   {
     key:"receive",title:["接收的文件在哪里","Find received files"],ends:["phone","desktop"],

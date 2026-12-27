@@ -1343,14 +1343,9 @@ pub async fn reveal_in_folder(path: String) -> Result<CommandResult, String> {
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("osascript")
-            .arg("-e")
-            .arg(format!(
-                "tell application \"Finder\" to reveal POSIX file \"{}\"",
-                target
-            ))
-            .arg("-e")
-            .arg("activate")
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&target)
             .spawn()
             .map_err(|e| format!("Failed to reveal file: {}", e))?;
     }

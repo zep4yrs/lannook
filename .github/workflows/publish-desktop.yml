@@ -1,15 +1,16 @@
-name: Publish Desktop Installers
+name: Experimental desktop installers
 
+# Stage native builds without publishing, changing latest.json, or requesting
+# signing keys. A maintainer verifies the resulting installers before release.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing GitHub Release tag to receive the installers
+        description: Expected version, such as v26.12.28
         required: true
-        default: v26.2.1
         type: string
       platform:
-        description: Platform group to build
+        description: Which systems to build
         required: true
         default: all
         type: choice
@@ -19,87 +20,142 @@ on:
           - linux
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: experimental-${{ github.ref }}-${{ inputs.platform }}
+  cancel-in-progress: false
 
 jobs:
-  build-and-upload:
-    name: ${{ matrix.name }}
+  native:
+    name: ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: macOS Intel
-            platform: macos
-            os: macos-14
-            rust_target: x86_64-apple-darwin
-            bundles: dmg
-            assets: src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
-          - name: macOS Apple Silicon
-            platform: macos
-            os: macos-14
-            rust_target: aarch64-apple-darwin
-            bundles: dmg
-            assets: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
-          - name: Linux x64
-            platform: linux
+          - label: macOS Apple Silicon
+            family: macos
+            os: macos-15
+            arch: arm64
+            target: aarch64-apple-darwin
+            bundles: app
+          - label: macOS Intel
+            family: macos
+            os: macos-15-intel
+            arch: x86_64
+            target: x86_64-apple-darwin
+            bundles: app
+          - label: Linux x64
+            family: linux
             os: ubuntu-22.04
-            rust_target: x86_64-unknown-linux-gnu
-            bundles: appimage,deb
-            assets: src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
-
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    env:
+      SELECTED: ${{ inputs.platform == 'all' || inputs.platform == matrix.family }}
+      VERSION_TAG: ${{ inputs.tag }}
+      RUST_TARGET: ${{ matrix.target }}
+      CPU: ${{ matrix.arch }}
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_RETRY: '5'
+      CARGO_BUILD_JOBS: '3'
+      VERGEN_GIT_SHA: ${{ github.sha }}
+      NO_STRIP: 'true'
+      APPIMAGE_EXTRACT_AND_RUN: '1'
     steps:
       - uses: actions/checkout@v4
-        if: inputs.platform == 'all' || inputs.platform == matrix.platform
-
+        if: env.SELECTED == 'true'
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
-        if: inputs.platform == 'all' || inputs.platform == matrix.platform
+        if: env.SELECTED == 'true'
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
-
-      - name: Install frontend dependencies
-        if: inputs.platform == 'all' || inputs.platform == matrix.platform
-        run: npm ci
-
-      - name: Install Rust
-        if: inputs.platform == 'all' || inputs.platform == matrix.platform
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust_target }}
-
-      - name: Install Linux build dependencies
-        if: (inputs.platform == 'all' || inputs.platform == matrix.platform) && runner.os == 'Linux'
+      - name: Verify version and host
+        if: env.SELECTED == 'true'
+        run: |
+          set -eu
+          test "$(uname -m)" = "$CPU"
+          node scripts/check-version.mjs "$VERSION_TAG"
+          echo "VERGEN_BUILD_DATE=$(date -u +%F)" >> "$GITHUB_ENV"
+          npm ci
+          npm run test:unit
+      - name: Install WebKitGTK and packaging tools
+        if: env.SELECTED == 'true' && runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            fakeroot \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            patchelf
-
-      - name: Build installers
-        if: inputs.platform == 'all' || inputs.platform == matrix.platform
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri build --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }}
-
-      - name: Attach installers to the existing Release
-        if: inputs.platform == 'all' || inputs.platform == matrix.platform
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
+          sudo apt-get install -y build-essential curl wget file xdg-utils libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev libxdo-dev \
+            libfuse2 fakeroot patchelf squashfs-tools xvfb
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.SELECTED == 'true'
+        with:
+          targets: ${{ matrix.target }}
+      - name: Compile and test the native app
+        if: env.SELECTED == 'true'
         run: |
-          shopt -s nullglob
-          assets=(${{ matrix.assets }})
-          while IFS= read -r -d '' signature; do assets+=("$signature"); done < <(find src-tauri/target -type f -name '*.sig' -print0)
-          if [ ${#assets[@]} -eq 0 ]; then
-            echo "No installer assets were produced."
-            exit 1
-          fi
-          gh release upload "${{ inputs.tag }}" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          npm run build
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --target "$RUST_TARGET" -- --test-threads=3
+      - name: Build experimental installers
+        if: env.SELECTED == 'true'
+        run: |
+          npm run tauri -- build --target "$RUST_TARGET" --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+          mkdir -p artifacts
+          echo "BUNDLE=$PWD/src-tauri/target/$RUST_TARGET/release/bundle" >> "$GITHUB_ENV"
+      - name: Verify macOS app and create disk image
+        if: env.SELECTED == 'true' && runner.os == 'macOS'
+        run: |
+          set -eu
+          src="$BUNDLE/macos/LanNook.app"
+          stage="$(mktemp -d)"
+          dest="$stage/LanNook.app"
+          ditto "$src" "$dest"
+          info="$dest/Contents/Info.plist"
+          binary="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")" = "${VERSION_TAG#v}"
+          /usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "$info"
+          lipo -verify_arch "$CPU" "$dest/Contents/MacOS/$binary"
+          codesign --force --deep --sign - --timestamp=none "$dest"
+          codesign --verify --strict --deep --verbose=2 "$dest"
+          ln -s /Applications "$stage/Applications"
+          image="artifacts/LanNook_${VERSION_TAG#v}_macOS_${CPU}_experimental.dmg"
+          hdiutil create -fs HFS+ -volname "LanNook (Experimental)" -format UDZO -srcfolder "$stage" "$image"
+          hdiutil verify "$image"
+      - name: Inspect Debian and AppImage packages
+        if: env.SELECTED == 'true' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=( "$BUNDLE"/deb/*.deb )
+          app=( "$BUNDLE"/appimage/*.AppImage )
+          test "${#deb[@]}" -eq 1
+          test "${#app[@]}" -eq 1
+          test "$(dpkg-deb -f "${deb[0]}" Architecture)" = amd64
+          test "$(dpkg-deb -f "${deb[0]}" Version)" = "${VERSION_TAG#v}"
+          dpkg-deb -I "${deb[0]}"
+          dpkg-deb -x "${deb[0]}" extracted
+          file extracted/usr/bin/lannook | grep x86-64
+          "${app[0]}" --appimage-extract >/dev/null
+          test -x squashfs-root/AppRun
+          file squashfs-root/usr/bin/lannook | grep x86-64
+          cp "${deb[0]}" "artifacts/LanNook_${VERSION_TAG#v}_Linux_amd64_experimental.deb"
+          cp "${app[0]}" "artifacts/LanNook_${VERSION_TAG#v}_Linux_x86_64_experimental.AppImage"
+      - name: Hash the tested artifacts
+        if: env.SELECTED == 'true'
+        run: |
+          cd artifacts
+          shasum -a 256 LanNook_* > SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+          printf '%s\n' "$GITHUB_SHA" > commit.txt
+      - uses: actions/upload-artifact@v4
+        if: env.SELECTED == 'true'
+        with:
+          name: LanNook-${{ matrix.target }}
+          path: artifacts/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

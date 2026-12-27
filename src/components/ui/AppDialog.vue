@@ -15,7 +15,7 @@ import { DialogRoot, DialogPortal, DialogOverlay, DialogContent } from "reka-ui"
 const props = withDefaults(
   defineProps<{
     open: boolean;
-    variant?: "center" | "sheet-right";
+    variant?: "center" | "sheet-bottom";
     size?: "sm" | "md" | "lg";
     /** false blocks Esc/outside dismissal (legal consent is the only case). */
     dismissible?: boolean;
@@ -113,25 +113,13 @@ function onOpenUpdate(value: boolean) {
 .app-dialog__card--md { --app-dialog-width: 520px; }
 .app-dialog__card--lg { --app-dialog-width: 760px; }
 
-/* ── Variant: right sheet (ConnectDevicePanel style drawer) ── */
-.app-dialog__card--sheet-right {
-  top: calc(var(--topbar-height) + 6px);
-  right: 32px;
-  width: min(400px, calc(100vw - 32px));
-  max-height: calc(100vh - var(--topbar-height) - 22px);
-  overflow-y: auto;
-  padding: 20px;
+.app-dialog__card--sheet-bottom {
+  width:min(100vw,470px);max-height:calc(100dvh - env(safe-area-inset-top) - 36px);
+  bottom:0;left:50%;transform:translateX(-50%);border-radius:20px 20px 0 0;overflow:hidden;
 }
-
-@media (max-width: 600px) {
-  .app-dialog__card--sheet-right {
-    top: 8px;
-    right: 8px;
-    width: calc(100vw - 16px);
-    max-height: calc(100vh - 16px);
-  }
+@media(min-width:681px) {
+  .app-dialog__card--sheet-bottom {bottom:max(22px,calc(50dvh - 235px));border-radius:18px;}
 }
-
 /* ── Motion: board.json tiers ── enter 200ms spring-out · exit 140ms ease-in */
 .app-overlay-enter-active { transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1); }
 .app-overlay-leave-active { transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1); }
@@ -146,8 +134,8 @@ function onOpenUpdate(value: boolean) {
 .app-dialog__card--center.app-card-enter-from { transform: translate(-50%, -47%) scale(0.96); }
 .app-dialog__card--center.app-card-leave-to { transform: translate(-50%, -51%) scale(0.98); }
 
-.app-dialog__card--sheet-right.app-card-enter-from { transform: translateY(-8px); }
-.app-dialog__card--sheet-right.app-card-leave-to { transform: translateY(-4px); }
+.app-dialog__card--sheet-bottom.app-card-enter-from {transform:translate(-50%,36px);}
+.app-dialog__card--sheet-bottom.app-card-leave-to {transform:translate(-50%,28px);}
 
 @media (prefers-reduced-motion: reduce) {
   .app-overlay-enter-active,

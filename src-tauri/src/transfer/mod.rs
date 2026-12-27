@@ -97,7 +97,11 @@ pub fn unique_filename(dir: &Path, name: &str) -> PathBuf {
 /// live inside the receive folder's staging area, on the same volume. Keep
 /// staging until the caller has persisted its receipt. Volumes without hard
 /// links (e.g. exFAT) fall back to an exclusive destination and streamed copy.
-pub(crate) async fn publish_unique(source: &Path, dir: &Path, name: &str) -> std::io::Result<PathBuf> {
+pub(crate) async fn publish_unique(
+    source: &Path,
+    dir: &Path,
+    name: &str,
+) -> std::io::Result<PathBuf> {
     use std::io::ErrorKind;
     use tokio::io::AsyncWriteExt;
     for _ in 0..64 {
@@ -108,7 +112,12 @@ pub(crate) async fn publish_unique(source: &Path, dir: &Path, name: &str) -> std
             Err(_) => {}
         }
         let mut input = tokio::fs::File::open(source).await?;
-        let mut output = match tokio::fs::OpenOptions::new().write(true).create_new(true).open(&target).await {
+        let mut output = match tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .await
+        {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -116,11 +125,15 @@ pub(crate) async fn publish_unique(source: &Path, dir: &Path, name: &str) -> std
         let copied = async {
             let len = input.metadata().await?.len();
             if tokio::io::copy(&mut input, &mut output).await? != len {
-                return Err(std::io::Error::new(ErrorKind::UnexpectedEof, "Staged file changed"));
+                return Err(std::io::Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "Staged file changed",
+                ));
             }
             output.flush().await?;
             output.sync_data().await
-        }.await;
+        }
+        .await;
         if let Err(e) = copied {
             drop(output);
             // This process reserved the name with create_new; the source is
@@ -130,7 +143,10 @@ pub(crate) async fn publish_unique(source: &Path, dir: &Path, name: &str) -> std
         }
         return Ok(target);
     }
-    Err(std::io::Error::new(ErrorKind::AlreadyExists, "Cannot reserve a free filename"))
+    Err(std::io::Error::new(
+        ErrorKind::AlreadyExists,
+        "Cannot reserve a free filename",
+    ))
 }
 
 /// Compute SHA-256 of a file by streaming (256KB buffer, no progress).

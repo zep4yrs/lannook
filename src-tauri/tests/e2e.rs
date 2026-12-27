@@ -184,7 +184,11 @@ async fn mobile_upload_reaches_receive_folder_with_sha256() {
     let item = &history["transfers"][0];
     assert_eq!(item["files"].as_array().unwrap().len(), 2);
     assert!(item.get("savePath").is_none());
-    assert!(item["files"].as_array().unwrap().iter().all(|f| f.get("savedPath").is_none()));
+    assert!(item["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|f| f.get("savedPath").is_none()));
 
     // 6. Verify the file landed in the receive folder with correct content.
     let saved = receive.join("hello.txt");
@@ -296,38 +300,100 @@ async fn retry_preserves_each_chunk_and_never_publishes_an_incomplete_batch() {
     let client = reqwest::Client::new();
     let token = approve_phone(&state, &client, &base).await;
     std::fs::write(receive.join("notes.txt"), b"original").unwrap();
-    let create = client.post(format!("{base}/api/transfers"))
+    let create = client
+        .post(format!("{base}/api/transfers"))
         .json(&serde_json::json!({
             "files": [{"name":"notes.txt","size":3}, {"name":"notes.txt","size":3}],
             "sessionToken": token
         }))
-        .send().await.unwrap().error_for_status().unwrap()
-        .json::<serde_json::Value>().await.unwrap();
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
     let id = create["transferId"].as_str().unwrap();
     let first = create["files"][0]["id"].as_str().unwrap();
     let second = create["files"][1]["id"].as_str().unwrap();
     let endpoint = format!("{base}/api/transfers/{id}");
-    let post_chunk = |file: &str, data: &'static str| client
-        .post(format!("{endpoint}/chunks/0?fileId={file}")).bearer_auth(&token)
-        .header("Content-Type", "application/octet-stream").body(data).send();
-    assert!(post_chunk(first, "abc").await.unwrap().status().is_success());
-    let duplicate = post_chunk(first, "xyz").await.unwrap().json::<serde_json::Value>().await.unwrap();
+    let post_chunk = |file: &str, data: &'static str| {
+        client
+            .post(format!("{endpoint}/chunks/0?fileId={file}"))
+            .bearer_auth(&token)
+            .header("Content-Type", "application/octet-stream")
+            .body(data)
+            .send()
+    };
+    assert!(post_chunk(first, "abc")
+        .await
+        .unwrap()
+        .status()
+        .is_success());
+    let duplicate = post_chunk(first, "xyz")
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
     assert_eq!(duplicate["alreadyReceived"], true);
-    let finish = || client.post(format!("{endpoint}/complete")).bearer_auth(&token).send();
+    let finish = || {
+        client
+            .post(format!("{endpoint}/complete"))
+            .bearer_auth(&token)
+            .send()
+    };
     assert!(!finish().await.unwrap().status().is_success());
     assert!(!receive.join("notes (1).txt").exists());
-    let get_info = || client.get(format!("{endpoint}/resume-info")).bearer_auth(&token).send();
-    let info = get_info().await.unwrap().json::<serde_json::Value>().await.unwrap();
+    let get_info = || {
+        client
+            .get(format!("{endpoint}/resume-info"))
+            .bearer_auth(&token)
+            .send()
+    };
+    let info = get_info()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
     assert_eq!(info["transferredBytes"], 3);
     let list = info["files"].as_array().unwrap();
-    assert_eq!(list.iter().find(|file|file["fileId"]==first).unwrap()["completedChunks"],serde_json::json!([0]));
-    assert_eq!(list.iter().find(|file|file["fileId"]==second).unwrap()["completedChunks"],serde_json::json!([]));
-    let pause = client.post(format!("{endpoint}/pause")).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(
+        list.iter().find(|file| file["fileId"] == first).unwrap()["completedChunks"],
+        serde_json::json!([0])
+    );
+    assert_eq!(
+        list.iter().find(|file| file["fileId"] == second).unwrap()["completedChunks"],
+        serde_json::json!([])
+    );
+    let pause = client
+        .post(format!("{endpoint}/pause"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
     assert!(pause.status().is_success());
-    assert!(!post_chunk(second, "def").await.unwrap().status().is_success());
-    assert!(client.post(format!("{endpoint}/resume")).bearer_auth(&token).send().await.unwrap().status().is_success());
-    assert!(post_chunk(second, "def").await.unwrap().status().is_success());
-    let (a,b) = tokio::join!(finish(),finish());
+    assert!(!post_chunk(second, "def")
+        .await
+        .unwrap()
+        .status()
+        .is_success());
+    assert!(client
+        .post(format!("{endpoint}/resume"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .is_success());
+    assert!(post_chunk(second, "def")
+        .await
+        .unwrap()
+        .status()
+        .is_success());
+    let (a, b) = tokio::join!(finish(), finish());
     assert!(a.unwrap().status().is_success());
     assert!(b.unwrap().status().is_success());
     let mut received = vec![
@@ -335,10 +401,18 @@ async fn retry_preserves_each_chunk_and_never_publishes_an_incomplete_batch() {
         std::fs::read(receive.join("notes (2).txt")).unwrap(),
     ];
     received.sort();
-    assert_eq!(received, vec![b"abc".to_vec(),b"def".to_vec()]);
-    assert_eq!(std::fs::read(receive.join("notes.txt")).unwrap(), b"original");
+    assert_eq!(received, vec![b"abc".to_vec(), b"def".to_vec()]);
+    assert_eq!(
+        std::fs::read(receive.join("notes.txt")).unwrap(),
+        b"original"
+    );
     assert!(!receive.join("notes (3).txt").exists());
-    let terminal = get_info().await.unwrap().json::<serde_json::Value>().await.unwrap();
-    assert_eq!(terminal["status"],"completed");
-    assert_eq!(terminal["transferredBytes"],6);
+    let terminal = get_info()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+    assert_eq!(terminal["status"], "completed");
+    assert_eq!(terminal["transferredBytes"], 6);
 }

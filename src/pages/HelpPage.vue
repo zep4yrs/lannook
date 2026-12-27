@@ -2,7 +2,7 @@
 import { computed, inject, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ArrowRight, ArrowRightLeft, BookOpen, ChevronRight, CircleHelp, CirclePlay, Download,
-  Info, LifeBuoy, Monitor, Network, QrCode, RefreshCw, Search, ShieldCheck, Smartphone, X } from "lucide-vue-next";
+  Info, LifeBuoy, Monitor, Network, QrCode, Orbit, HardDrive, ClipboardCopy, RefreshCw, Search, ShieldCheck, Smartphone, X } from "lucide-vue-next";
 import { useAppStore } from "@/stores/app";
 import { useDevicesStore } from "@/stores/devices";
 import { useLocale } from "@/i18n";
@@ -18,7 +18,7 @@ const devices = useDevicesStore();
 const { t, locale } = useLocale();
 const connect = inject(openConnectPanelKey, () => {});
 const query = ref("");
-const icons:Record<string,typeof Monitor> = { computer:Monitor,phone:Smartphone,dispatch:Network,receive:Download,
+const icons:Record<string,typeof Monitor> = { peer:Orbit,drive:HardDrive,clipboard:ClipboardCopy,computer:Monitor,phone:Smartphone,dispatch:Network,receive:Download,
   resume:RefreshCw,relay:ArrowRightLeft,trouble:LifeBuoy,privacy:ShieldCheck };
 const online = computed(() => devices.devices.filter(d => d.online && d.approved).length);
 const text = (item: readonly [string,string]) => item[locale.value === "en-US" ? 1 : 0];
@@ -33,6 +33,9 @@ const current = computed(() => matches.value.find(topic => topic.key === (route.
 const nextTopic = computed(() => topics.find(item => item.key === current.value?.related));
 const action = computed(() => {
   switch(current.value?.action) {
+    case "peer": return { label:t("nav.peer"), link:"/peer" };
+    case "drive": return { label:t("peer.drive"), link:"/peer?tool=drive" };
+    case "clipboard": return { label:t("peer.clipboard"), link:"/peer?tool=clipboard" };
     case "devices": return { label:t("nav.devices"), link:"/devices" };
     case "home": return { label:t("manual.openHome"), link:"/" };
     case "received": return { label:t("nav.received"), link:"/received" };

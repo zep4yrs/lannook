@@ -30,11 +30,7 @@ pub struct DeviceRecord {
 /// Early browser clients used web/phone for every computer. Restore only
 /// presentation fields for those rows, without changing ownership or tokens.
 /// Raw user agents stay on the host (including when displaying history).
-fn legacy_browser_profile<'a>(
-    platform: &'a str,
-    kind: &'a str,
-    ua: &str,
-) -> (&'a str, &'a str) {
+fn legacy_browser_profile<'a>(platform: &'a str, kind: &'a str, ua: &str) -> (&'a str, &'a str) {
     if kind != "phone" {
         return (platform, kind);
     }
@@ -2340,12 +2336,36 @@ mod tests {
     #[test]
     fn older_browser_metadata_restores_computers_and_tablets_without_touching_explicit_types() {
         let rows = [
-            ("web", "phone", "Windows NT 10.0; Win64", "windows", "desktop"),
+            (
+                "web",
+                "phone",
+                "Windows NT 10.0; Win64",
+                "windows",
+                "desktop",
+            ),
             ("web", "phone", "X11; Linux x86_64", "linux", "desktop"),
-            ("web", "phone", "Macintosh; Intel Mac OS", "macos", "desktop"),
+            (
+                "web",
+                "phone",
+                "Macintosh; Intel Mac OS",
+                "macos",
+                "desktop",
+            ),
             ("web", "phone", "Macintosh Mobile/15E148", "ios", "tablet"),
-            ("android", "phone", "Linux; Android; Mobile", "android", "phone"),
-            ("android", "phone", "Linux; Android; Pixel Tablet", "android", "tablet"),
+            (
+                "android",
+                "phone",
+                "Linux; Android; Mobile",
+                "android",
+                "phone",
+            ),
+            (
+                "android",
+                "phone",
+                "Linux; Android; Pixel Tablet",
+                "android",
+                "tablet",
+            ),
             ("ios", "phone", "iPad; CPU OS 17", "ios", "tablet"),
             ("windows", "laptop", "Windows NT 11", "windows", "laptop"),
             ("web", "browser", "", "web", "browser"),
@@ -2357,7 +2377,6 @@ mod tests {
             );
         }
     }
-
 
     fn test_db_path(label: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(

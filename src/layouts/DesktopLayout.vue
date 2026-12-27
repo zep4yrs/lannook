@@ -8,7 +8,7 @@ import {
   Monitor,
   Settings,
   HelpCircle,
-  Wifi, QrCode,
+  Wifi, QrCode, Orbit,
 } from "lucide-vue-next";
 import { useAppStore } from "../stores/app";
 import { useDevicesStore } from "../stores/devices";
@@ -18,6 +18,7 @@ import ThemeToggle from "../components/common/ThemeToggle.vue";
 import AppLogo from "../components/common/AppLogo.vue";
 import ConfirmDialog from "../components/common/ConfirmDialog.vue";
 import ConnectDevicePanel from "../components/overlays/ConnectDevicePanel.vue";
+import { usePeerNotices } from "@/composables/usePeerNotices";
 import { useActivityNotices } from "@/composables/useActivityNotices";
 import WindowCaption from "../components/common/WindowCaption.vue";
 import { openConnectPanelKey } from "../composables/useConnectPanel";
@@ -67,6 +68,7 @@ function dismissOutside(event: Event) {
   showConnectPanel.value = false;
 }
 useActivityNotices();
+const peer=usePeerNotices();
 const requests = computed(() => devicesStore.pendingApprovals);
 
 function refreshDevicesAfterSocketConnect() {
@@ -151,6 +153,7 @@ const navItems = computed(() => [
   { label: t("nav.transfers"), icon: ArrowLeftRight, path: "/transfers" },
   { label: t("nav.received"), icon: Download, path: "/received" },
   { label: t("nav.devices"), icon: Monitor, path: "/devices" },
+  ...(inTauriShell ? [{ label: t("nav.peer"),icon:Orbit,path:"/peer" }] : []),
 ]);
 </script>
 
@@ -174,6 +177,8 @@ const navItems = computed(() => [
           >
             <component :is="item.icon" :size="15" />
             <span>{{ item.label }}</span>
+            <b v-if="item.path==='/peer' && (peer.pending.length || peer.phase==='review')" class="pending-badge">{{peer.pending.length||1}}</b>
+            <i v-else-if="item.path==='/peer' && peer.phase==='ready'" class="peer-online" :title="peer.snapshot.partner"></i>
             <b v-if="item.path==='/devices' && requests.length" class="pending-badge">{{requests.length}}</b>
           </RouterLink>
         </nav>
@@ -189,7 +194,7 @@ const navItems = computed(() => [
           ></span>
         </span>
 
-        <button class="service-toggle-btn" type="button" @click="handleServiceToggle">
+        <button class="service-toggle-btn" :title="t('peer.statusHint')" type="button" @click="handleServiceToggle">
           {{ appStore.serverRunning ? t("app.stopService") : t("app.startService") }}
         </button>
 
@@ -501,4 +506,14 @@ const navItems = computed(() => [
 .connect-anchor {display:contents;}
 .shell-content {min-width:0;overscroll-behavior:contain;}
 .btn-primary[aria-expanded=true] {background:var(--color-brand-primary-deep);}
+.nav-tab {position:relative;}
+.nav-tab svg,.toolbar-right svg {flex:none;}
+@media (max-width:1290px) {
+   .nav-tab:lang(en) span {display:none;}
+   .nav-tab:lang(en) {gap:0;}
+}
+.peer-online { width:6px;height:6px;border-radius:50%;background:var(--color-state-success);position:absolute;right:4px;top:4px; }
+@media (max-width:1390px) {.network-badge {display:none;}}
+@media (max-width:1170px) {.nav-tab {padding-inline:8px;} .nav-tabs {gap:1px;}}
+@media (max-width:1080px) {.nav-tab span { display:none; } .nav-tab {gap:0;min-width:32px;justify-content:center;}}
 </style>
