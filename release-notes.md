@@ -1,58 +1,62 @@
-# LanNook v26.3.0
+# LanNook 26.12.28 · 2026 年最后一次更新
 
-PIN 码配对 · 跨会话断点续传 · 下载限速 · PWA · 全量中英本地化
+今年最后一版把三件常常连在一起的事放进了一次配对里。在家把原片发到工作室，打开对方分享的素材目录，最后把改好的清单复制到另一台电脑。手机依旧扫码就能加入，临时收文件的人无需安装客户端。
 
-PIN pairing · Cross-session resume · Download throttling · PWA · Full zh/en localization
+[简体中文使用指南](https://github.com/zep4yrs/lannook/blob/v26.12.28/README.md) · [English guide](https://github.com/zep4yrs/lannook/blob/v26.12.28/README.en.md) · [常见问题](https://github.com/zep4yrs/lannook/blob/v26.12.28/docs/FAQ.md)
+
+## 先选适合你的安装包
+
+| 系统 | 发行文件 | 状态 |
+| --- | --- | --- |
+| Windows x64 | `x64-setup.exe` 或 `x64_en-US.msi` | 正式版。日常安装推荐 EXE，升级沿用原格式 |
+| Apple 芯片 Mac | `macOS_arm64_experimental.dmg` | 实验版，手动安装 |
+| Intel Mac | `macOS_x86_64_experimental.dmg` | 实验版，手动安装 |
+| Debian / Ubuntu x64 | `Linux_amd64_experimental.deb` | 实验版，包管理器安装 |
+| 兼容的 Linux x64 桌面 | `Linux_x86_64_experimental.AppImage` | 实验版，授予执行权限后启动 |
+| 手机、平板与临时访客 | 使用浏览器 | 和电脑处在同一可信网络后扫码 |
+
+下载后请使用同名文件对应的 SHA-256 值校验。Windows 使用项目自签名证书，系统可能提示无法验证发布者。macOS 为临时签名，未经过 Apple 公证，设备策略可能阻止运行。请保留系统安全设置。实验安装包不通过本版自动更新通道分发。
+
+## 两台电脑，配对之后可以做什么
+
+- **异地互传。** 两边打开「跨设备」，选择相同模式。一端生成有效期 5 分钟的一次性邀请，另一端加入。通过可信渠道逐位核对，两边在 90 秒内确认相同的 6 位数字。局域网模式使用本地地址，异地模式按网络情况直连或使用加密中继。
+- **文件直传。** 接收方先看文件清单，确认后才传。每批至多 256 个文件。应用检查长度和 SHA-256，整批完成后再放进独立目录，便于找到同一次交付的全部文件。
+- **跨设备磁盘。** 只共享选中的目录，默认只读。对方能查找和下载需要的文件。另行授权后，可编辑小型 UTF-8 文本。保存前检查原件，有冲突时保留草稿，成功写回时在原目录保存旧版。Windows 可临时映射盘符。
+- **文件接力。** 双方开启本次授权后复制文件。Windows 可以自动处理 256 MiB 以内的常见格式。macOS 和 Linux 采用手动发送与接收。文字和未保存的截图不会跟着发送。关掉任一端的授权就能停止接力。
+
+## 给几台设备发同一份文件
+
+首页增加多设备分发，一次选好文件，各台设备分开接收。发给三个人，其中一人临时离线，只需给这一人补发。对方主动拒绝的任务不会自动重发。
+
+桌面和手机增加带操作的轻提示。首次接入可前往授权，传输中可查看进度，完成后可定位记录。手机来件保留入口，先看清单再决定是否下载。桌面帮助和手机帮助分别按照实际操作编写。
+
+## 本次修复
+
+- 网页端重试保留已上传分块，批次未完成时避免提前展示完整交付。更换网络后刷新连接地址和本地发现信息。
+- 修正手机收件提示覆盖入口的问题。调整了窄窗口、英文界面和深色主题下的展示。
+- 修复 Linux 文件剪贴板生命周期问题。系统托盘不可用时，保留主窗口操作路径。
+- 更新应用依赖，增加版本号一致性检查、安装包签名验证工具及按架构构建的发布流程。
+
+## 升级前请留意
+
+先完成手头传输，退出旧应用并备份重要文件和应用数据。新版本会再次展示更新后的使用与隐私说明。接收路径和设备授权请在升级后复核。
+
+局域网浏览器服务使用 HTTP 和 WebSocket，只适合可信专用网络。不要把浏览器端口转发至公网。两台电脑异地配对使用独立连接，可能经过 iroh 的公共发现与中继服务。停止网页服务和断开桌面配对需要分别操作。
+
+桌面配对暂不支持离线投递或跨会话续传。共享目录不会自动双向同步。Windows 映射需要 WebClient，部分桌面编辑器依赖重命名，建议先另存本地。Linux 文件接力取决于桌面会话与文件管理器。如遇异常，请通过「文件直传」收发。
 
 ---
 
-## 🆕 新功能 / What’s New
+## English · Final release of 2026
 
-**🔐 安全 / Security**
-- 6 位 PIN 码配对：无法扫码时，在手机连接页输入电脑面板上的配对码即可连接；一次性使用、5 分钟有效、连续 5 次输错自动锁定（防暴力破解）。
-  - PIN pairing: can’t scan the QR code? Enter the 6-digit code shown on the desktop. Single-use, 5-min expiry, brute-force lockout.
-- 零成本自签名脚本：`scripts/sign-windows.ps1` 为手工分发的 Windows 安装包补充 Authenticode 签名（详见 docs/signing.md）。
-  - Zero-cost self-signed Windows installer signing script + guide.
+Pair two desktops once to transfer batches, browse a shared folder or hand off copied files. Phones still join a trusted local host through a browser with no mobile installation.
 
-**⚡ 传输可靠性 / Reliability**
-- 跨会话断点续传：重启电脑或本地服务后，进行中的任务自动转为可续传状态，从已完成分片继续，不再从头开始。
-  - Cross-session resume: after a restart, in-flight transfers reset to paused and continue from completed chunks.
-- 下载限速设置（MiB/s，0=不限速），避免大文件传输占满整个网络。
-  - Download speed limit setting.
-- 双端完成确认：手机端通过 WebSocket 实时收到自己传输的完成/失败/取消事件，不再依赖轮询。
-  - Ownership-scoped events: phones see their own transfer completion/failure in real time.
+- **Paired desktops.** Choose LAN-only or internet mode. Private invitations last five minutes. Both parties compare six digits and confirm within 90 seconds. Internet mode may use a direct connection or an encrypted relay.
+- **Verified delivery.** Review an incoming batch, then receive up to 256 files in a dedicated folder after length and SHA-256 checks. Incomplete batches need a new invitation after the session ends.
+- **Folder sharing.** Start read-only, allow edits explicitly and retain the previous version on successful saves. Windows can map a temporary drive letter. Editing is limited to supported existing files.
+- **File clipboard.** Enable it at both ends. Windows supports automatic handoff for eligible files up to 256 MiB combined. Use manual controls on macOS and Linux. Plain clipboard text stays local.
+- **Group delivery.** Follow each recipient and retry just the missing one. Desktop and phone notifications lead to approval, progress or the saved record. The mobile inbox remains available after a notification disappears.
 
-**📱 移动端 / Mobile**
-- PWA 支持：iOS “添加到主屏”即可获得类似 App 的图标与全屏体验；Android 手动添加主屏。
-  - PWA manifest + icons; iOS add-to-home-screen support.
-- 文件选择增加图片缩略图预览。
-  - Image thumbnails in the file picker.
+Windows x64 EXE and MSI are the standard packages, signed with the project's self-signed certificate. Windows may report an untrusted publisher. Apple silicon and Intel DMGs, Linux amd64 DEB and x86-64 AppImage are experimental, manually updated builds. macOS packages are ad-hoc signed without Developer ID or Apple notarization. Linux clipboard interoperability depends on the desktop. Check the matching SHA-256 entry before installing.
 
-**🌐 本地化 / Localization**
-- 全量中英双语：桌面端对话框、状态徽章、无障碍标签、法律文档页、全部提示补齐英文。
-  - Full zh/en coverage across desktop dialogs, status badges, a11y labels and the legal pages.
-
-**🛠 工程 / Engineering**
-- 端到端集成测试（注册→审批→上传→完成→SHA-256 校验；PIN 配对；暴力破解锁定）。
-  - E2E integration tests covering the full upload flow, PIN pairing and lockout.
-- 性能基准（32 MiB 流式 SHA-256 等）。
-  - Criterion benchmarks.
-- CI 增加 `cargo audit` 安全审计。
-  - cargo audit in CI.
-
----
-
-## 📥 下载 / Downloads
-
-| 平台 | 文件 |
-| --- | --- |
-| Windows | `LanNook_26.3.0_x64-setup.exe`（NSIS，推荐）/ `LanNook_26.3.0_x64_en-US.msi` |
-| macOS | `LanNook_26.3.0_aarch64.dmg`（Apple 芯片）/ `LanNook_26.3.0_x64.dmg`（Intel） |
-| Linux | `LanNook_26.3.0_amd64.AppImage` / `LanNook_26.3.0_amd64.deb` |
-
-## 📝 说明 / Notes
-
-- 手机端直接用浏览器打开二维码地址即可使用，无需安装 App。
-- 移动端连接为局域网 HTTP/WebSocket，请仅在可信网络中使用。
-- 自签名安装包可能被系统提示“未知发布者”，属正常现象；请只从本仓库 Release 页面下载。
-- 使用中发现任何问题，欢迎提交 Issue。
+Complete transfers and back up important data first. The local browser service uses HTTP and WebSocket on trusted private networks. Keep its port off the internet. Desktop pairing runs independently and may use public discovery and relay infrastructure. Disconnect the paired session separately when finished.
