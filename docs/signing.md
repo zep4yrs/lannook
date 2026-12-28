@@ -1,6 +1,6 @@
 # 发行文件与签名验证
 
-[LanNook 26.12.28 下载页](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28) · [验证记录](testing/v26.12.28.md) · [安装指南](../README.md#download)
+**26.12.28** · [CNB 下载](https://cnb.cool/feng-qiao/lannook/-/releases/tag/v26.12.28) · [GitHub 下载](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28) · [验证记录](testing/v26.12.28.md) · [安装指南](../README.md#download)
 
 ## 用户下载时需要核对什么
 

@@ -6,7 +6,7 @@
 <p align="center"><strong>Scan to share with a phone. Pair two computers to keep working.</strong></p>
 <p align="center">Move original photos off a phone, hand out the same files to a group, or pick up a document on another computer.</p>
 <p align="center">
-  <a href="https://github.com/zep4yrs/lannook/releases/tag/v26.12.28"><strong>Download 26.12.28</strong></a> ·
+  <strong>26.12.28</strong> · <a href="https://cnb.cool/feng-qiao/lannook/-/releases/tag/v26.12.28">Download on CNB</a> · <a href="https://github.com/zep4yrs/lannook/releases/tag/v26.12.28">Download on GitHub</a> ·
   <a href="docs/releases/v26.12.28.md">Year-end release</a> ·
   <a href="docs/FAQ.en.md">Troubleshooting</a> ·
   <a href="README.md">简体中文</a>
@@ -32,17 +32,19 @@ LanNook is an open-source desktop app for sharing files. One computer can host a
 <a id="download"></a>
 ## Choose an installer
 
+Choose the row for your system and processor, then download one copy from CNB or GitHub. Both sites serve identical files.
+
 | System | Processor | Download for 26.12.28 | When to use it |
 | --- | --- | --- | --- |
-| Windows | Intel or AMD x64 | [EXE installer](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_x64-setup.exe) | Recommended per-user install. English and Simplified Chinese setup |
-| Windows | x64 | [MSI package](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_x64_en-US.msi) | Windows Installer environments. Choose one Windows package |
-| macOS · Experimental | Apple silicon, M series | [ARM64 DMG](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_macOS_arm64_experimental.dmg) | Check the chip in About This Mac |
-| macOS · Experimental | Intel | [Intel DMG](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_macOS_x86_64_experimental.dmg) | Built separately for Intel Macs |
-| Linux · Experimental | Debian or Ubuntu family, x86-64 | [AMD64 DEB](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_Linux_amd64_experimental.deb) | Manage dependencies and removal with your package manager |
-| Linux · Experimental | Compatible x86-64 desktop | [x86-64 AppImage](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_Linux_x86_64_experimental.AppImage) | Keep the file and launch it directly |
+| Windows | Intel or AMD x64 | **EXE installer** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_x64-setup.exe) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_x64-setup.exe) | Recommended per-user install. English and Simplified Chinese setup |
+| Windows | x64 | **MSI package** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_x64_en-US.msi) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_x64_en-US.msi) | Windows Installer environments. Choose one Windows package |
+| macOS · Experimental | Apple silicon, M series | **ARM64 DMG** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_macOS_arm64_experimental.dmg) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_macOS_arm64_experimental.dmg) | Check the chip in About This Mac |
+| macOS · Experimental | Intel | **Intel DMG** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_macOS_x86_64_experimental.dmg) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_macOS_x86_64_experimental.dmg) | Built separately for Intel Macs |
+| Linux · Experimental | Debian or Ubuntu family, x86-64 | **AMD64 DEB** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_Linux_amd64_experimental.deb) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_Linux_amd64_experimental.deb) | Manage dependencies and removal with your package manager |
+| Linux · Experimental | Compatible x86-64 desktop | **x86-64 AppImage** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_Linux_x86_64_experimental.AppImage) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_Linux_x86_64_experimental.AppImage) | Keep the file and launch it directly |
 | iOS, iPadOS, Android or another computer | Current web browser | No installation | Scan the QR code under Connect device on a trusted LAN |
 
-[All release assets](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28) · [SHA-256 checksums](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/SHA256SUMS.txt) · [GitHub](https://github.com/zep4yrs/lannook) · [CNB](https://cnb.cool/feng-qiao/lannook)
+**SHA-256 checksums**　[CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/SHA256SUMS.txt) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/SHA256SUMS.txt)　·　**All release assets**　[CNB](https://cnb.cool/feng-qiao/lannook/-/releases/tag/v26.12.28) / [GitHub](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28)
 
 ### Install or upgrade
 

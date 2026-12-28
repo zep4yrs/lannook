@@ -7,7 +7,7 @@
 <p align="center"><strong>手机扫码收发，两台电脑接力工作。</strong></p>
 <p align="center">把相机里的原片送到电脑，把同一份资料发给几台设备，或从另一台电脑上取回刚改好的文件。</p>
 <p align="center">
-  <a href="https://github.com/zep4yrs/lannook/releases/tag/v26.12.28"><strong>下载 26.12.28</strong></a> ·
+  <strong>26.12.28</strong> · <a href="https://cnb.cool/feng-qiao/lannook/-/releases/tag/v26.12.28">CNB 下载</a> · <a href="https://github.com/zep4yrs/lannook/releases/tag/v26.12.28">GitHub 下载</a> ·
   <a href="docs/releases/v26.12.28.md">2026 年终更新</a> ·
   <a href="docs/FAQ.md">故障排查</a> ·
   <a href="README.en.md">English</a>
@@ -35,17 +35,19 @@ LanNook 是一款开源文件互传工具。临时给朋友发几张照片，只
 <a id="download"></a>
 ## 选择安装包
 
+按系统和处理器选一行，再从 CNB 或 GitHub 下载一份即可。两个站点提供相同的文件。
+
 | 系统 | 适用设备 | 26.12.28 下载 | 选择建议 |
 | --- | --- | --- | --- |
-| Windows x64 | Intel / AMD 64 位电脑 | [EXE 安装器](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_x64-setup.exe) | 日常使用首选，按当前用户安装，可选简体中文或英文 |
-| Windows x64 | 需要 Windows Installer 的环境 | [MSI 安装包](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_x64_en-US.msi) | 与 EXE 二选一，建议升级时沿用原安装方式 |
-| macOS · 实验版 | Apple 芯片，M 系列 | [ARM64 DMG](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_macOS_arm64_experimental.dmg) | 在「关于本机」查看芯片型号 |
-| macOS · 实验版 | Intel 处理器 | [Intel DMG](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_macOS_x86_64_experimental.dmg) | 与 Apple 芯片版分开构建 |
-| Linux · 实验版 | Debian / Ubuntu 系 x86-64 桌面 | [AMD64 DEB](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_Linux_amd64_experimental.deb) | 用包管理器安装和卸载 |
-| Linux · 实验版 | 其他兼容的 x86-64 桌面 | [x86-64 AppImage](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_Linux_x86_64_experimental.AppImage) | 下载后赋予执行权限，保留文件即可再次启动 |
+| Windows x64 | Intel / AMD 64 位电脑 | **EXE 安装器** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_x64-setup.exe) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_x64-setup.exe) | 日常使用首选，按当前用户安装，可选简体中文或英文 |
+| Windows x64 | 需要 Windows Installer 的环境 | **MSI 安装包** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_x64_en-US.msi) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_x64_en-US.msi) | 与 EXE 二选一，建议升级时沿用原安装方式 |
+| macOS · 实验版 | Apple 芯片，M 系列 | **ARM64 DMG** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_macOS_arm64_experimental.dmg) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_macOS_arm64_experimental.dmg) | 在「关于本机」查看芯片型号 |
+| macOS · 实验版 | Intel 处理器 | **Intel DMG** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_macOS_x86_64_experimental.dmg) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_macOS_x86_64_experimental.dmg) | 与 Apple 芯片版分开构建 |
+| Linux · 实验版 | Debian / Ubuntu 系 x86-64 桌面 | **AMD64 DEB** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_Linux_amd64_experimental.deb) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_Linux_amd64_experimental.deb) | 用包管理器安装和卸载 |
+| Linux · 实验版 | 其他兼容的 x86-64 桌面 | **x86-64 AppImage** · [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/LanNook_26.12.28_Linux_x86_64_experimental.AppImage) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/LanNook_26.12.28_Linux_x86_64_experimental.AppImage) | 下载后赋予执行权限，保留文件即可再次启动 |
 | iOS、iPadOS、Android 及其他电脑 | 当前主流浏览器 | 无需安装 | 同一可信局域网内，扫描电脑「连接设备」中的二维码 |
 
-[全部发行文件](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28) · [SHA-256 校验清单](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/SHA256SUMS.txt) · [CNB 仓库](https://cnb.cool/feng-qiao/lannook) · [GitHub 仓库](https://github.com/zep4yrs/lannook)
+**SHA-256 校验清单**　[CNB](https://cnb.cool/feng-qiao/lannook/-/releases/download/v26.12.28/SHA256SUMS.txt) / [GitHub](https://github.com/zep4yrs/lannook/releases/download/v26.12.28/SHA256SUMS.txt)　·　**全部发行文件**　[CNB](https://cnb.cool/feng-qiao/lannook/-/releases/tag/v26.12.28) / [GitHub](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28)
 
 ### 安装与升级
 

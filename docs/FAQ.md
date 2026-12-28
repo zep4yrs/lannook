@@ -12,7 +12,7 @@
 
 ### 下载页哪些文件要一起下载？
 
-普通安装只需要一个匹配的安装包。`SHA256SUMS.txt` 是校验清单，`latest.json` 和 `.sig` 供 Windows 更新器使用。GitHub 自动提供的 Source code 是源代码压缩包。下载后若里面全是源码，请回到 [Release 附件区](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28)选择安装文件。
+普通安装只需要一个匹配的安装包。`SHA256SUMS.txt` 是校验清单，`latest.json` 和 `.sig` 供 Windows 更新器使用。如果解压后看到的是源码，请回到 [CNB 发行页](https://cnb.cool/feng-qiao/lannook/-/releases/tag/v26.12.28)或 [GitHub 发行页](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28)，展开附件列表，按系统和处理器选择安装包。
 
 ### Windows 提示发布者不受信任，Mac 提示无法验证开发者，怎么办？
 

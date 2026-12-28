@@ -12,7 +12,7 @@ Use the EXE on a typical x64 Windows computer. Keep the MSI if that is how the a
 
 ### Do I need the signature files or source archives?
 
-An ordinary install requires one matching package. `SHA256SUMS.txt` lists checksums, and the Windows updater uses `latest.json` and `.sig` files. The automatically generated Source code archives contain the project source. If that is what you received, go back to the [release assets](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28) and select the installer.
+An ordinary install requires one matching package. `SHA256SUMS.txt` lists checksums, and the Windows updater uses `latest.json` and `.sig` files. The automatically generated Source code archives contain the project source. If that is what you received, open the release assets on [CNB](https://cnb.cool/feng-qiao/lannook/-/releases/tag/v26.12.28) or [GitHub](https://github.com/zep4yrs/lannook/releases/tag/v26.12.28) and choose the installer for your system and processor.
 
 ### Windows cannot trust the publisher, or macOS cannot verify the developer. What should I do?
 
